@@ -3,7 +3,7 @@
 Snoopy tracks users on Reddit and sends post notifications to Discord.
 
 [![Node.js 24+](https://img.shields.io/badge/Node.js-24%2B-5FA04E?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![Devvit 0.14.8](https://img.shields.io/badge/Devvit-0.14.8-FF4500?style=flat-square&logo=reddit&logoColor=white)](https://developers.reddit.com/)
+[![Devvit 0.15.0](https://img.shields.io/badge/Devvit-0.15.0-FF4500?style=flat-square&logo=reddit&logoColor=white)](https://developers.reddit.com/)
 
 ## Features
 
