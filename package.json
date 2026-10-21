@@ -23,19 +23,19 @@
     "protobufjs": "8.8.1"
   },
   "dependencies": {
-    "@devvit/web": "0.14.8",
+    "@devvit/web": "0.15.0",
     "@hono/node-server": "^2.1.5",
     "hono": "4.13.13"
   },
   "devDependencies": {
-    "@devvit/shared-types": "0.14.8",
-    "@devvit/start": "0.14.8",
+    "@devvit/shared-types": "0.15.0",
+    "@devvit/start": "0.15.0",
     "@types/node": "^26.6.5",
-    "devvit": "0.14.8",
-    "oxlint": "1.88.0",
+    "devvit": "0.15.0",
+    "oxlint": "1.89.0",
     "oxlint-tsgolint": "7.0.2004",
     "prettier": "3.9.10",
     "typescript": "7.0.2",
-    "vite": "8.3.4"
+    "vite": "8.3.5"
   }
 }
