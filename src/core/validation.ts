@@ -16,7 +16,11 @@ const MAX_SUBREDDIT_FILTERS = 100;
 const MAX_WEBHOOK_URL_LENGTH = 2_048;
 const WEBHOOK_PATH_PATTERN =
   /^\/api(?:\/v\d+)?\/webhooks\/\d{17,20}\/[A-Za-z0-9._-]{40,512}$/;
-const WEBHOOK_HOSTS = new Set(['discord.com', 'canary.discord.com']);
+const WEBHOOK_HOSTS = new Set([
+  'discord.com',
+  'canary.discord.com',
+  'ptb.discord.com',
+]);
 
 export function normalizeUsername(input: string): string {
   const username = input
@@ -96,6 +100,7 @@ export function normalizeWebhookUrl(input: string): string {
     throw new ValidationError('Discord thread_id must be a Discord ID.');
   }
 
+  url.hostname = 'discord.com';
   url.search = '';
   if (threadIds[0]) url.searchParams.set('thread_id', threadIds[0]);
   url.searchParams.set('with_components', 'true');

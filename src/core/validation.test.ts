@@ -35,13 +35,15 @@ void test('accepts the canonical Discord webhook host', () => {
   );
 });
 
-void test('accepts the Discord canary webhook host', () => {
-  assert.equal(
-    normalizeWebhookUrl(
-      `https://canary.discord.com/api/webhooks/12345678901234567/${token}`
-    ),
-    `https://canary.discord.com/api/webhooks/12345678901234567/${token}?with_components=true`
-  );
+void test('rewrites Discord canary and PTB webhook hosts to the canonical host', () => {
+  for (const host of ['canary.discord.com', 'ptb.discord.com']) {
+    assert.equal(
+      normalizeWebhookUrl(
+        `https://${host}/api/webhooks/12345678901234567/${token}?thread_id=98765432109876543`
+      ),
+      `https://discord.com/api/webhooks/12345678901234567/${token}?thread_id=98765432109876543&with_components=true`
+    );
+  }
 });
 
 void test('preserves one enabled components URL parameter', () => {
@@ -75,11 +77,11 @@ void test('preserves a valid Discord forum thread ID', () => {
   );
 });
 
-void test('rejects noncanonical and lookalike hosts and intervals under one minute', () => {
+void test('rejects unsupported and lookalike hosts and intervals under one minute', () => {
   assert.throws(
     () =>
       normalizeWebhookUrl(
-        `https://ptb.discord.com/api/webhooks/12345678901234567/${token}`
+        `https://media.discord.com/api/webhooks/12345678901234567/${token}`
       ),
     ValidationError
   );
