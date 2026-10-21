@@ -635,6 +635,23 @@ void test('converts Reddit markdown for Discord', async () => {
   );
 });
 
+void test('collapses masked links labeled with their own URL', async () => {
+  let requestBody = '';
+  const mockFetch = (async (_input: URL | RequestInfo, init?: RequestInit) => {
+    requestBody = String(init?.body);
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  const body =
+    'Create a ticket at [https://support.example/](https://support.example/) or [https://a.example/x](https://b.example/y) or [site](https://c.example/).';
+
+  await deliverToDiscord(webhook, { ...activity, body }, 'Snoopy', mockFetch);
+
+  assert.equal(
+    JSON.parse(requestBody).components[0].components[2].content,
+    '>>> Create a ticket at https://support.example/ or [https://a.example/x](https://b.example/y) or [site](https://c.example/).'
+  );
+});
+
 void test('returns Discord retry timing for a rate limit', async () => {
   const mockFetch = (async () =>
     new Response(JSON.stringify({ retry_after: 12.5 }), {
