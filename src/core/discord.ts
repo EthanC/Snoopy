@@ -296,16 +296,12 @@ export async function deliverToDiscord(
   const headerContent = `# ${displayName} ([${username}](${profileUrl}))`;
   const joinedContent = `-# Joined Reddit <t:${joinedTimestamp}:R>`;
   const timestampContent = `-# Posted <t:${timestamp}:F> (<t:${timestamp}:R>) [r/${escapeMarkdown(sourceSubredditName)}]`;
-  const sensitiveContent = activity.sensitive
-    ? '-# Sensitive Reddit content. Open only if appropriate for the destination channel.'
-    : undefined;
   const bodyParts = splitBody(activity);
   const fixedLength = [
     headerContent,
     bio ? `-# ${bio}` : undefined,
     joinedContent,
     contextContent,
-    sensitiveContent,
     timestampContent,
   ].reduce((total, value) => total + (value?.length ?? 0), 0);
   let bodyBudget = Math.max(
@@ -337,7 +333,6 @@ export async function deliverToDiscord(
       ],
     },
     ...(contextContent ? [{ type: 10, content: contextContent }] : []),
-    ...(sensitiveContent ? [{ type: 10, content: sensitiveContent }] : []),
     ...bodyComponents,
     { type: 14, divider: true, spacing: 1 },
     { type: 10, content: timestampContent },

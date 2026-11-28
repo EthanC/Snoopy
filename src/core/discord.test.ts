@@ -210,7 +210,7 @@ void test('embeds Reddit Giphy comments without showing the placeholder', async 
   );
   const components = JSON.parse(requestBody).components[0].components;
 
-  assert.deepEqual(components[3], {
+  assert.deepEqual(components[2], {
     type: 12,
     items: [
       {
@@ -323,7 +323,7 @@ void test('embeds every inline Reddit image in body order', async () => {
       mockFetch
     );
     const components = JSON.parse(requestBody).components[0].components;
-    assert.deepEqual(components.slice(3, -2), [
+    assert.deepEqual(components.slice(2, -2), [
       { type: 10, content: '>>> First section' },
       {
         type: 12,
@@ -384,7 +384,7 @@ void test('renders Reddit media IDs as inline images between the original text s
     'Snoopy',
     mockFetch
   );
-  const body = JSON.parse(requestBody).components[0].components.slice(3, -2);
+  const body = JSON.parse(requestBody).components[0].components.slice(2, -2);
   assert.deepEqual(body, [
     { type: 10, content: '>>> Testing' },
     {
@@ -796,7 +796,8 @@ void test('spoilers sensitive activity and strips directional controls', async (
   const payload = JSON.parse(requestBody);
   assert.equal(payload.components[0].spoiler, true);
   assert.equal(payload.components[0].components[0].accessory.spoiler, true);
-  assert.equal(payload.components[0].components[3].content, '>>> safehidden');
+  assert.equal(payload.components[0].components[2].content, '>>> safehidden');
+  assert.doesNotMatch(requestBody, /Sensitive Reddit content/);
   assert.equal(
     payload.components[1].components[0].url,
     'https://reddit.com/redirected'
