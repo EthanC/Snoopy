@@ -143,4 +143,4 @@ Messages to the logging webhook are plain `content`, limited to 2,000 characters
 ## Commits And CI
 
 - Commit messages follow Conventional Commits: `feat:`, `fix:`, `chore:`, or `ci:`, then a lowercase imperative summary.
-- `.github/workflows/deploy.yml` runs on every push to any branch. It runs `npm run deploy` (all checks, then `devvit upload`) and then installs the app on the test subreddit named by the `DEVVIT_SUBREDDIT` secret. Each push therefore ships a new private app version, so do not push unless asked. CI uses Node from `.nvmrc` and npm 12.2.0.
+- `.github/workflows/deploy.yml` runs on every push to any branch. It runs `npm run deploy` (all checks, then `devvit upload`) and then installs the app on the test subreddit named by the `DEVVIT_SUBREDDIT` secret. Each push therefore ships a new private app version, so do not push unless asked. CI uses Node from `.nvmrc` and npm 12.2.3.
