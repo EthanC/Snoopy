@@ -116,7 +116,10 @@ function redditToDiscordMarkdown(value: string): string {
     .replace(
       /\[(https?:\/\/[^\]\s]+)\]\((https?:\/\/[^)\s]+)\)/g,
       (match, label: string, href: string) =>
-        label.replace(/\/$/, '') === href.replace(/\/$/, '') ? href : match
+        label.replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/\/$/, '') ===
+        href.replace(/\/$/, '')
+          ? href
+          : match
     )
     .replace(/>!([\s\S]*?)!</g, '||$1||')
     .replace(/(^|\n)\^\(([^)\n]*)\)/g, '$1-# $2')

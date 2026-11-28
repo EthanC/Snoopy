@@ -666,13 +666,13 @@ void test('collapses masked links labeled with their own URL', async () => {
     return new Response('{}', { status: 200 });
   }) as typeof fetch;
   const body =
-    'Create a ticket at [https://support.example/](https://support.example/) or [https://a.example/x](https://b.example/y) or [site](https://c.example/).';
+    'Create a ticket at [https://support.example/](https://support.example/) or [https://a.example/x](https://b.example/y) or [site](https://c.example/) or [https://d.example/a\\_message\\_here/](https://d.example/a_message_here/).';
 
   await deliverToDiscord(webhook, { ...activity, body }, 'Snoopy', mockFetch);
 
   assert.equal(
     JSON.parse(requestBody).components[0].components[2].content,
-    '>>> Create a ticket at https://support.example/ or [https://a.example/x](https://b.example/y) or [site](https://c.example/).'
+    '>>> Create a ticket at https://support.example/ or [https://a.example/x](https://b.example/y) or [site](https://c.example/) or https://d.example/a_message_here/.'
   );
 });
 
