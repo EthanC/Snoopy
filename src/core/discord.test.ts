@@ -119,6 +119,30 @@ void test('preserves underscores in linked Reddit usernames', async () => {
   }
 });
 
+void test('does not link deleted parent authors', async () => {
+  for (const parentAuthorName of ['[deleted]', '', undefined]) {
+    let requestBody = '';
+    const mockFetch = (async (
+      _input: URL | RequestInfo,
+      init?: RequestInit
+    ) => {
+      requestBody = String(init?.body);
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+    await deliverToDiscord(
+      webhook,
+      { ...activity, parentAuthorName },
+      'Snoopy',
+      mockFetch
+    );
+    const components = JSON.parse(requestBody).components[0].components;
+    assert.equal(
+      components[1].content,
+      "### Reply to u/\\[deleted\\]'s [comment](https://reddit.com/r/news/comments/test/parent/) in [r/news](https://reddit.com/r/news):"
+    );
+  }
+});
+
 void test('sends logs as confirmed plaintext messages', async () => {
   let requestUrl = '';
   let requestBody = '';

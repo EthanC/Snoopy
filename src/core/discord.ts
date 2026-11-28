@@ -276,15 +276,23 @@ export async function deliverToDiscord(
     prepareLinkLabel(`u/${activity.authorName}`, 100) || 'u/[deleted]';
   const bio = prepareText(activity.bio, 500);
   const title = prepareText(activity.title, 600);
-  const parentUsername =
-    prepareLinkLabel(`u/${activity.parentAuthorName || '[deleted]'}`, 100) ||
-    'u/[deleted]';
+  const parentAuthorName =
+    activity.parentAuthorName && activity.parentAuthorName !== '[deleted]'
+      ? activity.parentAuthorName
+      : undefined;
+  const parentLabel = parentAuthorName
+    ? prepareLinkLabel(`u/${parentAuthorName}`, 100)
+    : undefined;
+  const parentUser =
+    parentAuthorName && parentLabel
+      ? `[${parentLabel}](https://reddit.com/user/${encodeURIComponent(parentAuthorName)})`
+      : 'u/\\[deleted\\]';
   const contextContent =
     activity.type === 'post'
       ? title
         ? `### ${title}`
         : undefined
-      : `### Reply to [${parentUsername}](https://reddit.com/user/${encodeURIComponent(activity.parentAuthorName || '[deleted]')})'s [${activity.parentType || 'content'}](${activityUrl(activity.parentPermalink || activity.permalink)}) in [r/${escapeMarkdown(activity.subredditName)}](https://reddit.com/r/${encodeURIComponent(activity.subredditName)}):`;
+      : `### Reply to ${parentUser}'s [${activity.parentType || 'content'}](${activityUrl(activity.parentPermalink || activity.permalink)}) in [r/${escapeMarkdown(activity.subredditName)}](https://reddit.com/r/${encodeURIComponent(activity.subredditName)}):`;
   const headerContent = `# ${displayName} ([${username}](${profileUrl}))`;
   const joinedContent = `-# Joined Reddit <t:${joinedTimestamp}:R>`;
   const timestampContent = `-# Posted <t:${timestamp}:F> (<t:${timestamp}:R>) [r/${escapeMarkdown(sourceSubredditName)}]`;
