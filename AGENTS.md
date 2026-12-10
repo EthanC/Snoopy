@@ -32,6 +32,7 @@ Do not run `npm run deploy`, `npm run launch`, or `devvit upload`, `publish`, or
   - `configuration.ts`: pure watch create and update functions, revision tokens, and the rules for when baselines reset.
   - `forms.ts`: Devvit form definitions.
   - `storage.ts`: all Redis access, including locks and transactions.
+  - `redis-call.ts`: `callRedis`, the 3-second timeout around Redis calls.
   - `poller.ts`: the scheduled polling loop and per-user delivery.
   - `reddit-history.ts`: Reddit listing reads, baselines, comment-parent resolution, and deadline helpers.
   - `reddit-media.ts`: maps inline image IDs to URLs from post HTML and galleries.
@@ -96,7 +97,7 @@ There are no migrations, and installations keep their existing hashes across upg
 
 ## Polling And Baselines
 
-- Each minute, `pollDueWatches` polls the users whose `snoopy:due` time has passed, within a 20-second budget. Each Discord request times out after 10 seconds, and 500 ms are reserved for saving state. When a Reddit call misses its deadline, Snoopy stops waiting for it, but the call itself keeps running.
+- Each minute, `pollDueWatches` polls the users whose `snoopy:due` time has passed, within a 20-second budget. Each Discord request times out after 10 seconds, and 500 ms are reserved for saving state. Each `callRedis` operation times out after 3 seconds, because Devvit ends a request after 30 seconds without running `finally` blocks. Transactions are not wrapped. When a Reddit call misses its deadline, Snoopy stops waiting for it, but the call itself keeps running.
 - Each run handles at most 20 unseen activities per user (`POLL_ACTIVITY_BATCH_SIZE`). Anything left over is backlog, and a backlog reschedules the user 60 seconds later instead of after their configured interval.
 - Posts and comments have independent cursors. Each cursor holds the newest `createdAt` time in ms plus the IDs created at exactly that time (`cursor.ts`). Activity is processed oldest first. A cursor advances only past activity that was delivered, discarded, filtered out, or already seen.
 - History reads fetch up to 1,000 items per type, requesting one extra to detect overflow. When a type has more than 1,000 items since its cursor, that cursor stops advancing until a moderator disables and re-enables notifications to set a new baseline.

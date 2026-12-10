@@ -1,4 +1,5 @@
 import { redis } from '@devvit/web/server';
+import { callRedis } from './redis-call.ts';
 import {
   LOG_LEVELS,
   SEEN_MAX_PER_USER,
@@ -27,7 +28,7 @@ const parseNumber = (value: string | undefined, fallback = 0) => {
 export async function getWatch(
   username: string
 ): Promise<WatchConfig | undefined> {
-  const fields = await redis.hGetAll(configKey(username));
+  const fields = await callRedis(() => redis.hGetAll(configKey(username)));
   if (!fields.username || !fields.webhookUrl) return undefined;
 
   return {
@@ -58,7 +59,9 @@ export async function getWatch(
 }
 
 export async function listWatches(): Promise<WatchConfig[]> {
-  const members = await redis.zRange(WATCHLIST_KEY, 0, -1, { by: 'rank' });
+  const members = await callRedis(() =>
+    redis.zRange(WATCHLIST_KEY, 0, -1, { by: 'rank' })
+  );
   const watches = await Promise.all(
     members.map(({ member }) => getWatch(member))
   );
@@ -66,7 +69,7 @@ export async function listWatches(): Promise<WatchConfig[]> {
 }
 
 export async function getLoggingConfig(): Promise<LoggingConfig | undefined> {
-  const fields = await redis.hGetAll(LOGGING_CONFIG_KEY);
+  const fields = await callRedis(() => redis.hGetAll(LOGGING_CONFIG_KEY));
   if (
     !fields.webhookUrl ||
     !(LOG_LEVELS as readonly string[]).includes(fields.level ?? '')
@@ -172,7 +175,7 @@ export async function removeWatch(username: string): Promise<void> {
 }
 
 export async function getState(username: string): Promise<WatchState> {
-  const fields = await redis.hGetAll(stateKey(username));
+  const fields = await callRedis(() => redis.hGetAll(stateKey(username)));
   return {
     postCursorMs: parseNumber(fields.postCursorMs),
     commentCursorMs: parseNumber(fields.commentCursorMs),
@@ -194,24 +197,26 @@ export async function saveState(
   username: string,
   state: WatchState
 ): Promise<void> {
-  await redis.hSet(stateKey(username), stateFields(state));
+  await callRedis(() => redis.hSet(stateKey(username), stateFields(state)));
 }
 
 export async function scheduleWatch(
   username: string,
   dueAtMs: number
 ): Promise<void> {
-  await redis.zAdd(DUE_KEY, { member: username, score: dueAtMs });
+  await callRedis(() =>
+    redis.zAdd(DUE_KEY, { member: username, score: dueAtMs })
+  );
 }
 
 export async function unscheduleWatch(username: string): Promise<void> {
-  await redis.zRem(DUE_KEY, [username]);
+  await callRedis(() => redis.zRem(DUE_KEY, [username]));
 }
 
 export async function getDueUsernames(nowMs: number): Promise<string[]> {
-  const members = await redis.zRange(DUE_KEY, 0, nowMs, {
-    by: 'score',
-  });
+  const members = await callRedis(() =>
+    redis.zRange(DUE_KEY, 0, nowMs, { by: 'score' })
+  );
   return members.map(({ member }) => member);
 }
 
@@ -228,10 +233,12 @@ export async function acquireConfigLock(): Promise<string | undefined> {
 async function acquireLock(key: string): Promise<string | undefined> {
   const nowMs = Date.now();
   const token = `${nowMs}:${crypto.randomUUID()}`;
-  const result = await redis.set(key, token, {
-    nx: true,
-    expiration: new Date(nowMs + 120_000),
-  });
+  const result = await callRedis(() =>
+    redis.set(key, token, {
+      nx: true,
+      expiration: new Date(nowMs + 120_000),
+    })
+  );
   return result === 'OK' ? token : undefined;
 }
 
@@ -247,14 +254,19 @@ export async function releaseConfigLock(token: string): Promise<void> {
 }
 
 async function releaseLock(key: string, token: string): Promise<void> {
-  if ((await redis.get(key)) === token) await redis.del(key);
+  await callRedis(async () => {
+    if ((await redis.get(key)) === token) await redis.del(key);
+  });
 }
 
 export async function isActivitySeen(
   username: string,
   activityId: string
 ): Promise<boolean> {
-  return (await redis.zScore(seenKey(username), activityId)) !== undefined;
+  return (
+    (await callRedis(() => redis.zScore(seenKey(username), activityId))) !==
+    undefined
+  );
 }
 
 export async function markActivitySeen(
@@ -262,10 +274,12 @@ export async function markActivitySeen(
   activityId: string,
   processedAtMs: number
 ): Promise<void> {
-  await redis.zAdd(seenKey(username), {
-    member: activityId,
-    score: processedAtMs,
-  });
+  await callRedis(() =>
+    redis.zAdd(seenKey(username), {
+      member: activityId,
+      score: processedAtMs,
+    })
+  );
 }
 
 export async function cleanupSeen(
@@ -273,11 +287,17 @@ export async function cleanupSeen(
   nowMs: number
 ): Promise<void> {
   const key = seenKey(username);
-  await redis.zRemRangeByScore(key, 0, nowMs - SEEN_RETENTION_SECONDS * 1_000);
-  const count = await redis.zCard(key);
-  if (count > SEEN_MAX_PER_USER) {
-    await redis.zRemRangeByRank(key, 0, count - SEEN_MAX_PER_USER - 1);
-  }
+  await callRedis(async () => {
+    await redis.zRemRangeByScore(
+      key,
+      0,
+      nowMs - SEEN_RETENTION_SECONDS * 1_000
+    );
+    const count = await redis.zCard(key);
+    if (count > SEEN_MAX_PER_USER) {
+      await redis.zRemRangeByRank(key, 0, count - SEEN_MAX_PER_USER - 1);
+    }
+  });
 }
 
 export async function cleanupAllSeen(nowMs: number): Promise<number> {
