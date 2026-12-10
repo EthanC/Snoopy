@@ -2,6 +2,7 @@ import { deliverToDiscord, DISCORD_TIMEOUT_MS } from './discord.ts';
 import { isAfterCursor, updateCursor } from './cursor.ts';
 import { errorFields, log } from './logger.ts';
 import { fetchRedditHistory, resolveCommentParent } from './reddit-history.ts';
+import { withRedisDeadline } from './redis-call.ts';
 import {
   LockExpiredError,
   acquirePollLock,
@@ -31,6 +32,10 @@ import { isSubredditMatch } from './validation.ts';
 const SCHEDULER_BUDGET_MS = 20_000;
 const POLL_CONCURRENCY = 4;
 const PERSISTENCE_RESERVE_MS = 500;
+// Devvit ends a request at 30 seconds. Polling stops calling Redis this long after
+// the budget, lock releases end a little later, and the rest is left to send logs.
+const REDIS_GRACE_MS = 4_000;
+const RELEASE_GRACE_MS = 6_500;
 // Reddit is only blamed for a timeout if it had at least this long to respond.
 const REDDIT_FAIR_TIMEOUT_MS = 5_000;
 
@@ -90,6 +95,7 @@ async function persistPollResult(
   state: WatchState,
   lockToken: string,
   options: {
+    deadlineMs: number;
     backlog: boolean;
     retryAfterSeconds?: number | undefined;
   }
@@ -105,7 +111,8 @@ async function persistPollResult(
         : config.intervalSeconds;
   assertLockActive(lockToken);
   await scheduleWatch(username, currentTime + delaySeconds * 1_000);
-  await cleanupSeen(username, currentTime);
+  // The daily cleanup covers this when a run is short on time.
+  if (Date.now() < options.deadlineMs) await cleanupSeen(username, currentTime);
 }
 
 async function pollLocked(
@@ -145,6 +152,7 @@ async function pollLocked(
   if (state.webhookBlocked) {
     progress.step = 'save_results';
     await persistPollResult(username, config, state, lockToken, {
+      deadlineMs,
       backlog: false,
     });
     return 'skipped';
@@ -269,6 +277,7 @@ async function pollLocked(
 
     progress.step = 'save_results';
     await persistPollResult(username, config, state, lockToken, {
+      deadlineMs,
       backlog,
       retryAfterSeconds,
     });
@@ -298,10 +307,14 @@ async function pollLocked(
       deadlineMs,
       progress
     );
-    progress.step = 'save_results';
-    await persistPollResult(username, config, state, lockToken, {
-      backlog: true,
-    });
+    // Past the budget, the user stays due and is retried on the next run.
+    if (Date.now() < deadlineMs) {
+      progress.step = 'save_results';
+      await persistPollResult(username, config, state, lockToken, {
+        deadlineMs,
+        backlog: true,
+      });
+    }
     return 'failed';
   }
 }
@@ -320,6 +333,10 @@ async function pollUser(
     return 'skipped';
   }
 
+  const release = () =>
+    withRedisDeadline(deadlineMs + RELEASE_GRACE_MS, () =>
+      releasePollLock(username, lockToken)
+    );
   let outcome: PollUserOutcome;
   try {
     outcome = await pollLocked(
@@ -331,10 +348,10 @@ async function pollUser(
     );
   } catch (error) {
     // Report the original error even if the lock cannot be released either.
-    await releasePollLock(username, lockToken).catch(() => undefined);
+    await release().catch(() => undefined);
     throw error;
   }
-  await releasePollLock(username, lockToken);
+  await release();
   return outcome;
 }
 
@@ -393,7 +410,9 @@ export async function pollDueWatches(
       }
     }
   };
-  await Promise.all(Array.from({ length: POLL_CONCURRENCY }, pollNext));
+  await withRedisDeadline(deadlineMs + REDIS_GRACE_MS, () =>
+    Promise.all(Array.from({ length: POLL_CONCURRENCY }, pollNext))
+  );
   summary.deferred =
     summary.selected - summary.completed - summary.failed - summary.skipped;
   return summary;

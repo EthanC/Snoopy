@@ -5,6 +5,7 @@ import {
   RedisCallError,
   RedisTimeoutError,
   callRedis,
+  withRedisDeadline,
 } from './redis-call.ts';
 
 void test('returns the result of a Redis call', async () => {
@@ -44,4 +45,25 @@ void test('retries a failed Redis call once', async () => {
       (error.cause as Error).message === 'failure 2'
   );
   assert.equal(calls, 2);
+});
+
+void test('ends Redis calls at a shared deadline', async () => {
+  let calls = 0;
+  const hang = () =>
+    callRedis('get_state', () => {
+      calls += 1;
+      return new Promise<never>(() => undefined);
+    });
+
+  const startedAtMs = Date.now();
+  await withRedisDeadline(startedAtMs + 30, async () => {
+    await assert.rejects(hang(), RedisTimeoutError);
+    await assert.rejects(hang(), RedisTimeoutError);
+    await withRedisDeadline(undefined, async () => {
+      assert.equal(await callRedis('get_state', async () => 'value'), 'value');
+    });
+  });
+
+  assert.ok(Date.now() - startedAtMs < 1_000);
+  assert.equal(calls, 1);
 });

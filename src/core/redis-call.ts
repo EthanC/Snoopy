@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 export const REDIS_TIMEOUT_MS = 3_000;
 const REDIS_RETRY_DELAY_MS = 100;
 
@@ -39,6 +41,17 @@ export class RedisTimeoutError extends RedisCallError {
   }
 }
 
+const deadlines = new AsyncLocalStorage<number | undefined>();
+
+// Makes every `callRedis` started inside `work` end by `deadlineMs`, so a chain of
+// slow calls cannot outlast the request. Pass `undefined` to lift an outer deadline.
+export function withRedisDeadline<T>(
+  deadlineMs: number | undefined,
+  work: () => Promise<T>
+): Promise<T> {
+  return deadlines.run(deadlineMs, work);
+}
+
 // Devvit ends requests after 30 seconds without running `finally` blocks, so a
 // hung Redis call must fail early enough to release locks and write logs. A call
 // that fails quickly is retried once within the same timeout, so `operation` must
@@ -47,6 +60,12 @@ export async function callRedis<T>(
   step: RedisStep,
   operation: () => Promise<T>
 ): Promise<T> {
+  const deadlineMs = deadlines.getStore();
+  const timeoutMs =
+    deadlineMs === undefined
+      ? REDIS_TIMEOUT_MS
+      : Math.min(REDIS_TIMEOUT_MS, deadlineMs - Date.now());
+  if (timeoutMs <= 0) throw new RedisTimeoutError(step);
   let timeout: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
 
@@ -67,7 +86,7 @@ export async function callRedis<T>(
         timeout = setTimeout(() => {
           timedOut = true;
           reject(new RedisTimeoutError(step));
-        }, REDIS_TIMEOUT_MS);
+        }, timeoutMs);
       }),
     ]);
   } catch (error) {

@@ -1,6 +1,6 @@
 import { deliverLogToDiscord } from './discord.ts';
 import { categorizeError } from './error-category.ts';
-import { RedisCallError } from './redis-call.ts';
+import { RedisCallError, withRedisDeadline } from './redis-call.ts';
 import { getLoggingConfig } from './storage.ts';
 import type { LogLevel } from './types.ts';
 
@@ -36,7 +36,8 @@ export async function forwardLogEntry(
   options: LogOptions = {}
 ): Promise<void> {
   try {
-    const config = await getLoggingConfig();
+    // Logs written after a request's Redis deadline must still be forwarded.
+    const config = await withRedisDeadline(undefined, getLoggingConfig);
     if (
       !config ||
       (options.upgradeEvent

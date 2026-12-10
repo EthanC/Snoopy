@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { reddit, redis } from '@devvit/web/server';
+import { flushLogs } from './logger.ts';
 import { pollDueWatches } from './poller.ts';
 import { redditUserProfile } from './reddit-history.ts';
 import { LOCK_TTL_MS } from './storage.ts';
@@ -137,7 +138,8 @@ void test('does not save state after its lock expires', async (t) => {
     return new Response('{}', { status: 200 });
   });
 
-  const summary = await pollDueWatches('test', startedAtMs);
+  // A long budget keeps the run's own deadlines out of the way.
+  const summary = await pollDueWatches('test', startedAtMs, 120_000);
 
   assert.equal(summary.failed, 1);
   assert.equal(hSet.mock.callCount(), 0);
@@ -335,4 +337,33 @@ void test('starts no more users once the work budget is spent', async (t) => {
   assert.equal(summary.deferred, 1);
   assert.equal(summary.budgetExhausted, true);
   assert.equal(fetch.mock.callCount(), 0);
+});
+
+void test('stops calling Redis late in a run but still unlocks and logs', async (t) => {
+  // Entries from earlier tests must not be counted below.
+  await flushLogs(1_000);
+  const { strings, hashes, hSet, zScore, zAdd, fetch, logs } = setup(t);
+  hashes.set('snoopy:logging', { level: 'warn', webhookUrl: webhook });
+  const nowMs = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: nowMs });
+  fetch.mock.mockImplementationOnce(async () => {
+    // Discord answers 24.5 seconds into the run.
+    t.mock.timers.tick(15_500);
+    return new Response('{}', { status: 200 });
+  });
+
+  const summary = await pollDueWatches('test', nowMs - 9_000);
+  await flushLogs(1_000);
+
+  assert.equal(summary.failed, 1);
+  assert.equal(zScore.mock.callCount(), 1);
+  assert.equal(zAdd.mock.callCount(), 0);
+  assert.equal(hSet.mock.callCount(), 0);
+  assert.equal(strings.has(LOCK_KEY), false);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0]?.event, 'user_poll_failed');
+  assert.equal(logs[0]?.step, 'mark_seen');
+  assert.equal(logs[0]?.category, 'timeout');
+  assert.equal(logs[0]?.delivered, 1);
+  assert.equal(fetch.mock.callCount(), 2);
 });
