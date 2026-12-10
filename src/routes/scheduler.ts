@@ -6,7 +6,7 @@ import {
 } from '@devvit/web/server';
 import { errorFields, log } from '../core/logger.ts';
 import { pollDueWatches } from '../core/poller.ts';
-import { cleanupAllSeen } from '../core/storage.ts';
+import { cleanupAllSeen, recordFailure } from '../core/storage.ts';
 
 export const schedulerRoutes = new Hono();
 
@@ -26,9 +26,12 @@ schedulerRoutes.post('/poll-watchlist', async (c) => {
     });
     return c.json<TaskResponse>({}, 200);
   } catch (error) {
-    log.error('scheduler_poll_failed', {
+    const durationMs = Date.now() - startedAt;
+    const repeated = await recordFailure().catch(() => true);
+    log[repeated ? 'error' : 'warn']('scheduler_poll_failed', {
       ...errorFields(error),
-      durationMs: Date.now() - startedAt,
+      durationMs,
+      repeated,
     });
     return c.json<TaskResponse>({}, 500);
   }

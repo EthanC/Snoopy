@@ -15,6 +15,9 @@ const configKey = (username: string) => `snoopy:watch:${username}`;
 const stateKey = (username: string) => `snoopy:state:${username}`;
 const seenKey = (username: string) => `snoopy:seen:${username}`;
 const lockKey = (username: string) => `snoopy:lock:${username}`;
+const failureKey = (username: string) => `snoopy:failure:${username}`;
+const SCHEDULER_FAILURE_KEY = 'snoopy:scheduler-failure';
+const FAILURE_WINDOW_MS = 5 * 60_000;
 const CONFIG_LOCK_KEY = 'snoopy:lock:configuration';
 const LOGGING_CONFIG_KEY = 'snoopy:logging';
 
@@ -265,6 +268,24 @@ async function acquireLock(key: string): Promise<string | undefined> {
     // An earlier attempt may have taken this lock before its response failed.
     return (await redis.get(key)) === token ? token : undefined;
   });
+}
+
+// Records a poll failure, or a scheduler failure when no username is given, and
+// returns whether another one was recorded in the last five minutes.
+export async function recordFailure(username?: string): Promise<boolean> {
+  const key =
+    username === undefined ? SCHEDULER_FAILURE_KEY : failureKey(username);
+  const marker = `${Date.now()}:${crypto.randomUUID()}`;
+  let repeated = false;
+  await callRedis('record_failure', async () => {
+    const previous = await redis.get(key);
+    // A retry may read the marker that its own first attempt wrote.
+    if (previous && previous !== marker) repeated = true;
+    await redis.set(key, marker, {
+      expiration: new Date(Date.now() + FAILURE_WINDOW_MS),
+    });
+  });
+  return repeated;
 }
 
 function lockAcquiredAtMs(token: string): number {

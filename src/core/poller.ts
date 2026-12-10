@@ -13,6 +13,7 @@ import {
   getWatch,
   isActivitySeen,
   markActivitySeen,
+  recordFailure,
   releasePollLock,
   saveState,
   scheduleWatch,
@@ -46,14 +47,29 @@ type PollProgress = {
   // Counted as soon as Discord accepts a message, before it is marked seen, so a
   // failure with deliveries may be followed by a duplicate.
   delivered: number;
+  repeatedFailure?: boolean | undefined;
 };
 
-function failureFields(error: unknown, progress: PollProgress) {
-  return {
+// A single brief failure recovers on the next run, so it is only a warning. A
+// failure that cannot be recorded means storage is still down, so it counts as
+// repeated. Recording is skipped when the request is running out of time.
+async function logPollFailure(
+  event: string,
+  error: unknown,
+  username: string,
+  deadlineMs: number,
+  progress: PollProgress
+): Promise<void> {
+  const fields = {
     ...errorFields(error, progress.step),
     delivered: progress.delivered,
     durationMs: Date.now() - progress.startedAtMs,
   };
+  progress.repeatedFailure ??=
+    Date.now() >= deadlineMs ||
+    (await recordFailure(username).catch(() => true));
+  const level = progress.repeatedFailure ? 'error' : 'warn';
+  log[level](event, { ...fields, repeated: progress.repeatedFailure });
 }
 
 export function activityMatches(
@@ -260,7 +276,13 @@ async function pollLocked(
   } catch (error) {
     if (error instanceof LockExpiredError) throw error;
     state.lastError = 'Polling failed. Snoopy will retry automatically.';
-    log.error('user_poll_failed', failureFields(error, progress));
+    await logPollFailure(
+      'user_poll_failed',
+      error,
+      username,
+      deadlineMs,
+      progress
+    );
     progress.step = 'save_results';
     await persistPollResult(username, config, state, lockToken, {
       backlog: true,
@@ -343,9 +365,12 @@ export async function pollDueWatches(
       summary[outcome] += 1;
     } catch (error) {
       summary.failed += 1;
-      log.error(
+      await logPollFailure(
         'user_poll_infrastructure_failed',
-        failureFields(error, progress)
+        error,
+        username,
+        deadlineMs,
+        progress
       );
     }
   }

@@ -205,3 +205,37 @@ void test('logs the age of the lock that blocked a poll', async (t) => {
   assert.equal(logs[0]?.lockAgeMs, 12_000);
   assert.equal(strings.get(LOCK_KEY), `${nowMs - 12_000}:other-request`);
 });
+
+void test('logs one failure as a warning and repeated failures as errors', async (t) => {
+  const { zScore, logs } = setup(t);
+  zScore.mock.mockImplementation(async () => {
+    throw new Error('unavailable');
+  });
+
+  await pollDueWatches('test');
+  await pollDueWatches('test');
+
+  assert.deepEqual(
+    logs.map(({ event, level, repeated }) => ({ event, level, repeated })),
+    [
+      { event: 'user_poll_failed', level: 'warn', repeated: false },
+      { event: 'user_poll_failed', level: 'error', repeated: true },
+    ]
+  );
+});
+
+void test('logs an error when storage is too broken to record a failure', async (t) => {
+  const { logs } = setup(t);
+  for (const method of ['get', 'set', 'hGetAll'] as const) {
+    t.mock.method(redis, method, async () => {
+      throw new Error('unavailable');
+    });
+  }
+
+  await pollDueWatches('test');
+
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0]?.event, 'user_poll_infrastructure_failed');
+  assert.equal(logs[0]?.level, 'error');
+  assert.equal(logs[0]?.step, 'acquire_lock');
+});

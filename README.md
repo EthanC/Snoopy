@@ -59,6 +59,8 @@ Resuming notifications skips activity created during the pause. Enabling posts o
 
 Select **Snoopy: Configure Logging** from the subreddit's three-dot menu, choose the minimum log level, and enter a Discord webhook URL. Snoopy sends events at that level or higher as plaintext JSON code blocks. Open the form again and submit a blank webhook URL to remove the logging configuration.
 
+A single polling failure recovers on the next run and is logged as a warning. Failures that repeat for the same user within five minutes are logged as errors.
+
 ## Troubleshooting
 
 **No messages?** Open **Snoopy: List watched users** and check the latest error. Confirm that notifications and the relevant activity type are enabled, then check each subreddit filter. Temporary Reddit failures and Discord rate limits retry automatically.

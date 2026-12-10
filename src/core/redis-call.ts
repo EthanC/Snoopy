@@ -12,6 +12,7 @@ export type RedisStep =
   | 'list_due'
   | 'list_watches'
   | 'mark_seen'
+  | 'record_failure'
   | 'release_lock'
   | 'save_state'
   | 'schedule_watch'

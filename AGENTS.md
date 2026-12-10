@@ -84,6 +84,8 @@ All keys are scoped to the installation. Values are strings: booleans are stored
 | `snoopy:lock:<username>`    | string | Per-user poll lock                                                                 |
 | `snoopy:lock:configuration` | string | Global lock for configuration changes                                              |
 | `snoopy:logging`            | hash   | `LoggingConfig`                                                                    |
+| `snoopy:failure:<username>` | string | Marks a recent poll failure. Expires after 5 minutes.                              |
+| `snoopy:scheduler-failure`  | string | Marks a recent scheduler failure. Expires after 5 minutes.                         |
 
 Usernames in keys are normalized to lowercase. Reddit API calls use `displayUsername`, which keeps Reddit's casing.
 
@@ -101,6 +103,7 @@ There are no migrations, and installations keep their existing hashes across upg
 
 - Each minute, `pollDueWatches` polls the users whose `snoopy:due` time has passed, within a 20-second budget. Each Discord request times out after 10 seconds, and 500 ms are reserved for saving state. Each `callRedis` operation times out after 3 seconds, because Devvit ends a request after 30 seconds without running `finally` blocks. A call that fails before then is retried once, so its operation must be safe to repeat. Transactions are not wrapped. When a Reddit call misses its deadline, Snoopy stops waiting for it, but the call itself keeps running.
 - Each run handles at most 20 unseen activities per user (`POLL_ACTIVITY_BATCH_SIZE`). Anything left over is backlog, and a backlog reschedules the user 60 seconds later instead of after their configured interval.
+- `recordFailure` marks each failed poll for 5 minutes. A first failure is logged as `warn`. A repeat, or one that cannot be recorded, is logged as `error`.
 - Posts and comments have independent cursors. Each cursor holds the newest `createdAt` time in ms plus the IDs created at exactly that time (`cursor.ts`). Activity is processed oldest first. A cursor advances only past activity that was delivered, discarded, filtered out, or already seen.
 - History reads fetch up to 1,000 items per type, requesting one extra to detect overflow. When a type has more than 1,000 items since its cursor, that cursor stops advancing until a moderator disables and re-enables notifications to set a new baseline.
 - Removed or spam activity, and activity outside a subreddit filter, is marked seen without being sent.

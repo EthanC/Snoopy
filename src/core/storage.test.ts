@@ -6,6 +6,7 @@ import {
   LockExpiredError,
   acquirePollLock,
   assertLockActive,
+  recordFailure,
 } from './storage.ts';
 
 void test('expires locks after the request limit and before the next poll', async (t) => {
@@ -54,4 +55,27 @@ void test('rejects writes once a lock may have expired', async (t) => {
   assert.doesNotThrow(() => assertLockActive(token));
   t.mock.timers.tick(LOCK_TTL_MS - 30_000);
   assert.throws(() => assertLockActive(token), LockExpiredError);
+});
+
+void test('does not mistake a retried failure record for a repeat', async (t) => {
+  let stored: string | undefined;
+  let expiresAtMs = 0;
+  let sets = 0;
+  t.mock.method(redis, 'get', async () => stored);
+  t.mock.method(
+    redis,
+    'set',
+    async (_key: string, value: string, options?: { expiration?: Date }) => {
+      sets += 1;
+      stored = value;
+      expiresAtMs = options?.expiration?.getTime() ?? 0;
+      if (sets === 1) throw new Error('response lost');
+      return 'OK';
+    }
+  );
+
+  assert.equal(await recordFailure('example_user'), false);
+  assert.equal(sets, 2);
+  assert.ok(expiresAtMs > Date.now());
+  assert.equal(await recordFailure('example_user'), true);
 });
