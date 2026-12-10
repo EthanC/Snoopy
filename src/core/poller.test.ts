@@ -146,12 +146,29 @@ void test('does not save state after its lock expires', async (t) => {
     false
   );
   assert.deepEqual(
-    logs.map(({ event, errorType }) => ({ event, errorType })),
+    logs.map(({ event, errorType, step }) => ({ event, errorType, step })),
     [
       {
         event: 'user_poll_infrastructure_failed',
         errorType: 'LockExpiredError',
+        step: 'save_results',
       },
     ]
   );
+});
+
+void test('logs the Redis step that failed and releases the lock', async (t) => {
+  const { strings, zScore, logs } = setup(t);
+  zScore.mock.mockImplementation(async () => {
+    throw new Error('private detail');
+  });
+
+  const summary = await pollDueWatches('test');
+
+  assert.equal(summary.failed, 1);
+  assert.equal(strings.has(LOCK_KEY), false);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0]?.event, 'user_poll_failed');
+  assert.equal(logs[0]?.step, 'check_seen');
+  assert.doesNotMatch(JSON.stringify(logs), /private detail|example_user/i);
 });

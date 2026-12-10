@@ -10,7 +10,7 @@ import {
   selectEditForm,
   watchlistForm,
 } from '../core/forms.ts';
-import { errorName, log } from '../core/logger.ts';
+import { errorFields, log } from '../core/logger.ts';
 import {
   DEFAULT_AVATAR_URL,
   activityFromComment,
@@ -272,7 +272,7 @@ menu.post('/send-notification', async (c) => {
     });
     return c.json<UiResponse>(toast(result.message));
   } catch (error) {
-    log.warn('manual_notification_failed', { errorType: errorName(error) });
+    log.warn('manual_notification_failed', errorFields(error));
     return c.json<UiResponse>(
       toast(
         error instanceof Error

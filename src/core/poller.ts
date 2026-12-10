@@ -1,6 +1,6 @@
 import { deliverToDiscord, DISCORD_TIMEOUT_MS } from './discord.ts';
 import { isAfterCursor, updateCursor } from './cursor.ts';
-import { errorName, log } from './logger.ts';
+import { errorFields, log } from './logger.ts';
 import { fetchRedditHistory, resolveCommentParent } from './reddit-history.ts';
 import {
   LockExpiredError,
@@ -37,6 +37,10 @@ export type PollSummary = {
   skipped: number;
   deferred: number;
   budgetExhausted: boolean;
+};
+
+type PollProgress = {
+  step: 'load_watch' | 'fetch_history' | 'process_activity' | 'save_results';
 };
 
 export function activityMatches(
@@ -76,7 +80,8 @@ async function pollLocked(
   username: string,
   deadlineMs: number,
   sourceSubredditName: string,
-  lockToken: string
+  lockToken: string,
+  progress: PollProgress
 ): Promise<PollUserOutcome> {
   const config = await getWatch(username);
   if (!config) {
@@ -106,6 +111,7 @@ async function pollLocked(
   state.lastPollAtMs = Date.now();
 
   if (state.webhookBlocked) {
+    progress.step = 'save_results';
     await persistPollResult(username, config, state, lockToken, {
       backlog: false,
     });
@@ -125,7 +131,9 @@ async function pollLocked(
     if (Date.now() >= deliveryDeadlineMs) {
       return 'deferred';
     }
+    progress.step = 'fetch_history';
     const history = await fetchRedditHistory(config, state, deliveryDeadlineMs);
+    progress.step = 'process_activity';
     const candidates = history.activities.filter((activity) =>
       isAfterCursor(state, activity)
     );
@@ -216,6 +224,7 @@ async function pollLocked(
       state.lastError = undefined;
     }
 
+    progress.step = 'save_results';
     await persistPollResult(username, config, state, lockToken, {
       backlog,
       retryAfterSeconds,
@@ -238,7 +247,8 @@ async function pollLocked(
   } catch (error) {
     if (error instanceof LockExpiredError) throw error;
     state.lastError = 'Polling failed. Snoopy will retry automatically.';
-    log.error('user_poll_failed', { errorType: errorName(error) });
+    log.error('user_poll_failed', errorFields(error, progress.step));
+    progress.step = 'save_results';
     await persistPollResult(username, config, state, lockToken, {
       backlog: true,
     });
@@ -246,10 +256,11 @@ async function pollLocked(
   }
 }
 
-export async function pollUser(
+async function pollUser(
   username: string,
   deadlineMs: number,
-  sourceSubredditName: string
+  sourceSubredditName: string,
+  progress: PollProgress
 ): Promise<PollUserOutcome> {
   const lockToken = await acquirePollLock(username);
   if (!lockToken) {
@@ -257,16 +268,22 @@ export async function pollUser(
     return 'skipped';
   }
 
+  let outcome: PollUserOutcome;
   try {
-    return await pollLocked(
+    outcome = await pollLocked(
       username,
       deadlineMs,
       sourceSubredditName,
-      lockToken
+      lockToken,
+      progress
     );
-  } finally {
-    await releasePollLock(username, lockToken);
+  } catch (error) {
+    // Report the original error even if the lock cannot be released either.
+    await releasePollLock(username, lockToken).catch(() => undefined);
+    throw error;
   }
+  await releasePollLock(username, lockToken);
+  return outcome;
 }
 
 export async function pollDueWatches(
@@ -292,8 +309,14 @@ export async function pollDueWatches(
       summary.budgetExhausted = true;
       break;
     }
+    const progress: PollProgress = { step: 'load_watch' };
     try {
-      const outcome = await pollUser(username, deadlineMs, sourceSubredditName);
+      const outcome = await pollUser(
+        username,
+        deadlineMs,
+        sourceSubredditName,
+        progress
+      );
       if (outcome === 'deferred') {
         summary.budgetExhausted = true;
         break;
@@ -302,7 +325,7 @@ export async function pollDueWatches(
     } catch (error) {
       summary.failed += 1;
       log.error('user_poll_infrastructure_failed', {
-        errorType: errorName(error),
+        ...errorFields(error, progress.step),
       });
     }
   }

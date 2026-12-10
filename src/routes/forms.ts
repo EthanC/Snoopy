@@ -12,7 +12,7 @@ import {
 } from '../core/configuration.ts';
 import { verifyDiscordWebhook } from '../core/discord.ts';
 import { editWatchForm } from '../core/forms.ts';
-import { errorName, log } from '../core/logger.ts';
+import { errorFields, log } from '../core/logger.ts';
 import {
   DEFAULT_AVATAR_URL,
   establishBaseline,
@@ -169,7 +169,7 @@ forms.post('/add-watch', async (c) => {
       success(`Now watching u/${config.displayUsername}.`)
     );
   } catch (error) {
-    log.warn('watch_add_failed', { errorType: errorName(error) });
+    log.warn('watch_add_failed', errorFields(error));
     return c.json<UiResponse>(failure(error));
   } finally {
     await releaseMutationLocks(locks);
@@ -247,7 +247,7 @@ forms.post('/edit-watch', async (c) => {
     });
     return c.json<UiResponse>(success(`Updated u/${next.displayUsername}.`));
   } catch (error) {
-    log.warn('watch_update_failed', { errorType: errorName(error) });
+    log.warn('watch_update_failed', errorFields(error));
     return c.json<UiResponse>(failure(error));
   } finally {
     await releaseMutationLocks(locks);
@@ -280,7 +280,7 @@ forms.post('/remove-watch', async (c) => {
     log.info('watch_removed');
     return c.json<UiResponse>(success(`Removed u/${config.displayUsername}.`));
   } catch (error) {
-    log.warn('watch_remove_failed', { errorType: errorName(error) });
+    log.warn('watch_remove_failed', errorFields(error));
     return c.json<UiResponse>(failure(error));
   } finally {
     await releaseMutationLocks(locks);
@@ -317,7 +317,7 @@ forms.post('/configure-logging', async (c) => {
     log.info('logging_removed');
     return c.json<UiResponse>(success('Discord logging is disabled.'));
   } catch (error) {
-    log.warn('logging_configuration_failed', { errorType: errorName(error) });
+    log.warn('logging_configuration_failed', errorFields(error));
     return c.json<UiResponse>(failure(error));
   } finally {
     await releaseMutationLocks(locks);

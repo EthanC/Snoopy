@@ -4,9 +4,9 @@ import {
   type TaskRequest,
   type TaskResponse,
 } from '@devvit/web/server';
-import { errorName, log } from '../core/logger';
-import { pollDueWatches } from '../core/poller';
-import { cleanupAllSeen } from '../core/storage';
+import { errorFields, log } from '../core/logger.ts';
+import { pollDueWatches } from '../core/poller.ts';
+import { cleanupAllSeen } from '../core/storage.ts';
 
 export const schedulerRoutes = new Hono();
 
@@ -27,7 +27,7 @@ schedulerRoutes.post('/poll-watchlist', async (c) => {
     return c.json<TaskResponse>({}, 200);
   } catch (error) {
     log.error('scheduler_poll_failed', {
-      errorType: errorName(error),
+      ...errorFields(error),
       durationMs: Date.now() - startedAt,
     });
     return c.json<TaskResponse>({}, 500);
@@ -46,7 +46,7 @@ schedulerRoutes.post('/cleanup-seen', async (c) => {
     return c.json<TaskResponse>({}, 200);
   } catch (error) {
     log.error('scheduler_cleanup_failed', {
-      errorType: errorName(error),
+      ...errorFields(error),
       durationMs: Date.now() - startedAt,
     });
     return c.json<TaskResponse>({}, 500);

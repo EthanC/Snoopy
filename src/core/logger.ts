@@ -1,4 +1,5 @@
 import { deliverLogToDiscord } from './discord.ts';
+import { RedisCallError } from './redis-call.ts';
 import { getLoggingConfig } from './storage.ts';
 import type { LogLevel } from './types.ts';
 
@@ -86,4 +87,12 @@ export function errorMessage(error: unknown): string {
 
 export function errorName(error: unknown): string {
   return error instanceof Error ? error.name : 'UnknownError';
+}
+
+// Describes an error for logs without its message, which may hold private data.
+export function errorFields(error: unknown, step?: string): LogFields {
+  return {
+    errorType: errorName(error),
+    step: error instanceof RedisCallError ? error.step : step,
+  };
 }

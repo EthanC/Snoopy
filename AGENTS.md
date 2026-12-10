@@ -32,7 +32,7 @@ Do not run `npm run deploy`, `npm run launch`, or `devvit upload`, `publish`, or
   - `configuration.ts`: pure watch create and update functions, revision tokens, and the rules for when baselines reset.
   - `forms.ts`: Devvit form definitions.
   - `storage.ts`: all Redis access, including locks and transactions.
-  - `redis-call.ts`: `callRedis`, the 3-second timeout and single retry around Redis calls.
+  - `redis-call.ts`: `callRedis`, the 3-second timeout and single retry around Redis calls. Failures become a `RedisCallError` that names the failed step.
   - `poller.ts`: the scheduled polling loop and per-user delivery.
   - `reddit-history.ts`: Reddit listing reads, baselines, comment-parent resolution, and deadline helpers.
   - `reddit-media.ts`: maps inline image IDs to URLs from post HTML and galleries.
@@ -64,7 +64,7 @@ For Devvit API questions, use the `devvit-docs` skill in `.agents/skills/devvit-
   - Display URLs only through `redactWebhookUrl`.
   - Form fields that hold URLs use `isSecret: true, scope: 'app'`.
   - Never put real webhook URLs in source, tests, or output. Tests use the fake URL `https://discord.com/api/webhooks/12345678901234567/${'a'.repeat(64)}`.
-- `log.*` and `writeLogEntry` write fields verbatim to Devvit logs and may forward them to the logging webhook. Log an event name plus non-identifying fields only: counts, kinds, durations, and `errorName(error)`. Never log usernames, webhook URLs, Reddit content, or error messages.
+- `log.*` and `writeLogEntry` write fields verbatim to Devvit logs and may forward them to the logging webhook. Log an event name plus non-identifying fields only: counts, kinds, durations, and `errorFields(error)`. Never log usernames, webhook URLs, Reddit content, or error messages.
 - Redis holds watch configuration, which includes a cached profile (display name, avatar, and bio), cursors, and processed IDs. Never store post or comment titles or bodies there.
 - `discord.ts` sanitizes and escapes Reddit text before rendering it. Keep `allowed_mentions: { parse: [] }`. Content is marked sensitive (shown as a spoiler) when the author, post, or parent is NSFW, quarantined, or a spoiler, and also when that state can't be determined.
 
@@ -138,7 +138,7 @@ Messages to the logging webhook are plain `content`, limited to 2,000 characters
 - Tests sit next to their source as `*.test.ts` files and use `node:test` (`void test(...)`) with `node:assert/strict`.
 - Devvit APIs are mocked in-process. Mock methods on the `reddit` and `redis` objects from `@devvit/web/server` with `t.mock.method`. For Discord, mock `globalThis.fetch` the same way or pass a `fetchImpl`.
 - Route tests call `menu.request(...)` or `forms.request(...)` inside `runWithContext(...)`, passing a request context. See `src/routes/forms.test.ts`.
-- `scheduler.ts` has no tests yet. It uses extensionless imports, so add `.ts` extensions before loading it from a test.
+- `scheduler.ts` has no tests yet.
 - Add or extend tests with each behavior change. `npm run check` must pass.
 
 ## Commits And CI
