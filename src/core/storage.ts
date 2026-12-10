@@ -248,13 +248,15 @@ export async function acquireConfigLock(): Promise<string | undefined> {
 async function acquireLock(key: string): Promise<string | undefined> {
   const nowMs = Date.now();
   const token = `${nowMs}:${crypto.randomUUID()}`;
-  const result = await callRedis(() =>
-    redis.set(key, token, {
+  return callRedis(async () => {
+    const result = await redis.set(key, token, {
       nx: true,
       expiration: new Date(nowMs + LOCK_TTL_MS),
-    })
-  );
-  return result === 'OK' ? token : undefined;
+    });
+    if (result === 'OK') return token;
+    // An earlier attempt may have taken this lock before its response failed.
+    return (await redis.get(key)) === token ? token : undefined;
+  });
 }
 
 // Devvit can pause a request and resume it later. Call this before writing state
