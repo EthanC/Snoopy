@@ -36,6 +36,23 @@ export class LockExpiredError extends Error {
   }
 }
 
+// Every watch is read or cleaned by its own Redis call, each with its own
+// timeout, so only a few may be in flight at once.
+const WATCH_CONCURRENCY = 8;
+
+async function mapWatches<T, R>(
+  items: readonly T[],
+  task: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = [];
+  const pending = items.entries();
+  const worker = async (): Promise<void> => {
+    for (const [index, item] of pending) results[index] = await task(item);
+  };
+  await Promise.all(Array.from({ length: WATCH_CONCURRENCY }, worker));
+  return results;
+}
+
 const bool = (value: boolean) => (value ? '1' : '0');
 const parseBool = (value: string | undefined) => value === '1';
 const parseNumber = (value: string | undefined, fallback = 0) => {
@@ -82,9 +99,7 @@ export async function listWatches(): Promise<WatchConfig[]> {
   const members = await callRedis('list_watches', () =>
     redis.zRange(WATCHLIST_KEY, 0, -1, { by: 'rank' })
   );
-  const watches = await Promise.all(
-    members.map(({ member }) => getWatch(member))
-  );
+  const watches = await mapWatches(members, ({ member }) => getWatch(member));
   return watches.filter((watch): watch is WatchConfig => watch !== undefined);
 }
 
@@ -371,8 +386,19 @@ export async function cleanupSeen(
   });
 }
 
-export async function cleanupAllSeen(nowMs: number): Promise<number> {
+// One failed cleanup does not stop the rest. The next daily run retries it.
+export async function cleanupAllSeen(
+  nowMs: number
+): Promise<{ watches: number; failed: number }> {
   const watches = await listWatches();
-  await Promise.all(watches.map((watch) => cleanupSeen(watch.username, nowMs)));
-  return watches.length;
+  const cleaned = await mapWatches(watches, (watch) =>
+    cleanupSeen(watch.username, nowMs).then(
+      () => true,
+      () => false
+    )
+  );
+  return {
+    watches: watches.length,
+    failed: cleaned.filter((ok) => !ok).length,
+  };
 }

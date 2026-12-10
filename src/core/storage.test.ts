@@ -6,6 +6,7 @@ import {
   LockExpiredError,
   acquirePollLock,
   assertLockActive,
+  cleanupAllSeen,
   recordFailure,
 } from './storage.ts';
 
@@ -78,4 +79,43 @@ void test('does not mistake a retried failure record for a repeat', async (t) =>
   assert.equal(sets, 2);
   assert.ok(expiresAtMs > Date.now());
   assert.equal(await recordFailure('example_user'), true);
+});
+
+void test('cleans up every watch a few at a time and counts failures', async (t) => {
+  const usernames = Array.from({ length: 30 }, (_, index) => `user_${index}`);
+  t.mock.method(redis, 'zRange', async () =>
+    usernames.map((member) => ({ member, score: 0 }))
+  );
+  let active = 0;
+  let maxActive = 0;
+  const track = async <T>(value: T): Promise<T> => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    active -= 1;
+    return value;
+  };
+  t.mock.method(redis, 'hGetAll', async (key: string) =>
+    track({
+      username: key.slice('snoopy:watch:'.length),
+      webhookUrl: 'stored',
+    })
+  );
+  const cleaned: string[] = [];
+  t.mock.method(redis, 'zRemRangeByScore', async (key: string) => {
+    await track(undefined);
+    if (key === 'snoopy:seen:user_7') throw new Error('unavailable');
+    cleaned.push(key.slice('snoopy:seen:'.length));
+    return 0;
+  });
+  t.mock.method(redis, 'zCard', async () => 0);
+
+  const result = await cleanupAllSeen(Date.now());
+
+  assert.deepEqual(result, { watches: 30, failed: 1 });
+  assert.deepEqual(
+    cleaned.sort(),
+    usernames.filter((username) => username !== 'user_7').sort()
+  );
+  assert.ok(maxActive > 1 && maxActive <= 8);
 });

@@ -41,9 +41,10 @@ schedulerRoutes.post('/cleanup-seen', async (c) => {
   const startedAt = Date.now();
   try {
     await c.req.json<TaskRequest>().catch(() => undefined);
-    const watches = await cleanupAllSeen(startedAt);
-    log.info('scheduler_cleanup_complete', {
+    const { watches, failed } = await cleanupAllSeen(startedAt);
+    log[failed > 0 ? 'warn' : 'info']('scheduler_cleanup_complete', {
       watches,
+      failed,
       durationMs: Date.now() - startedAt,
     });
     return c.json<TaskResponse>({}, 200);
