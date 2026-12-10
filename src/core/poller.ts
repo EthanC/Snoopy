@@ -55,6 +55,9 @@ type PollProgress = {
   // Counted as soon as Discord accepts a message, before it is marked seen, so a
   // failure with deliveries may be followed by a duplicate.
   delivered: number;
+  // False for the first users of a run. If they are short on time, Redis was slow
+  // rather than the run being busy, and deferring them could repeat every run.
+  deferrable: boolean;
   repeatedFailure?: boolean | undefined;
 };
 
@@ -178,11 +181,14 @@ async function pollLocked(
       history.failedTypes.length > 0 &&
       history.timedOutTypes.length === history.failedTypes.length
     ) {
-      // The run ran out of time. The user stays due and goes first next time.
-      log.info('user_poll_deferred', {
-        durationMs: Date.now() - progress.startedAtMs,
-      });
-      return 'deferred';
+      if (progress.deferrable) {
+        // The run ran out of time. The user stays due and goes first next time.
+        log.info('user_poll_deferred', {
+          durationMs: Date.now() - progress.startedAtMs,
+        });
+        return 'deferred';
+      }
+      log.warn('user_poll_slow_start', { fetchBudgetMs });
     }
     progress.step = 'process_activity';
     const candidates = history.activities.filter((activity) =>
@@ -374,9 +380,9 @@ export async function pollDueWatches(
     deadlineMs - DISCORD_TIMEOUT_MS - PERSISTENCE_RESERVE_MS;
 
   // Users are started in due order, so anyone left over goes first next time.
-  const pending = usernames.values();
+  const pending = usernames.entries();
   const pollNext = async (): Promise<void> => {
-    for (const username of pending) {
+    for (const [index, username] of pending) {
       if (summary.budgetExhausted || Date.now() >= workDeadlineMs) {
         summary.budgetExhausted = true;
         return;
@@ -385,6 +391,7 @@ export async function pollDueWatches(
         step: 'load_watch',
         startedAtMs: Date.now(),
         delivered: 0,
+        deferrable: index >= POLL_CONCURRENCY,
       };
       try {
         const outcome = await pollUser(

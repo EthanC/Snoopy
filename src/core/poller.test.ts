@@ -242,8 +242,19 @@ void test('logs an error when storage is too broken to record a failure', async 
   assert.equal(logs[0]?.step, 'acquire_lock');
 });
 
-void test('defers a user when the run leaves Reddit too little time', async (t) => {
-  const { strings, hSet, zAdd, logs } = setup(t);
+void test('defers only users that started late in a busy run', async (t) => {
+  const { strings, hashes, logs } = setup(t);
+  const usernames = Array.from({ length: 5 }, (_, index) => `user_${index}`);
+  for (const username of usernames) {
+    hashes.set(`snoopy:watch:${username}`, {
+      ...hashes.get(`snoopy:watch:${USERNAME}`),
+      username,
+    });
+    hashes.set(`snoopy:state:${username}`, { ...hashes.get(STATE_KEY) });
+  }
+  t.mock.method(redis, 'zRange', async () =>
+    usernames.map((member) => ({ member, score: 0 }))
+  );
   t.mock.method(
     reddit,
     'getPostsByUser',
@@ -254,19 +265,34 @@ void test('defers a user when the run leaves Reddit too little time', async (t) 
         }),
       }) as never
   );
+  const nowMs = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: nowMs });
 
-  // Leaves about 50 ms of the 20-second budget for Reddit.
-  const summary = await pollDueWatches('test', Date.now() - 9_450);
+  // Leaves 50 ms of the 20-second budget for Reddit.
+  const summary = await pollDueWatches('test', nowMs - 9_450);
 
+  // The first four had the whole run, so their timeouts count as failures.
+  assert.equal(summary.failed, 4);
   assert.equal(summary.deferred, 1);
-  assert.equal(summary.failed, 0);
   assert.equal(summary.budgetExhausted, true);
-  assert.equal(hSet.mock.callCount(), 0);
-  assert.equal(zAdd.mock.callCount(), 0);
-  assert.equal(strings.has(LOCK_KEY), false);
+  assert.match(
+    hashes.get('snoopy:state:user_0')?.lastError ?? '',
+    /history is temporarily unavailable/
+  );
+  assert.equal(hashes.get('snoopy:state:user_4')?.lastError, undefined);
+  assert.equal(strings.size, 0);
   assert.deepEqual(
-    logs.map(({ event }) => event),
-    ['user_poll_deferred']
+    logs
+      .map(({ event }) => event)
+      .filter((event) => event !== 'user_poll_complete')
+      .sort(),
+    [
+      'user_poll_deferred',
+      'user_poll_slow_start',
+      'user_poll_slow_start',
+      'user_poll_slow_start',
+      'user_poll_slow_start',
+    ]
   );
 });
 
