@@ -239,3 +239,55 @@ void test('logs an error when storage is too broken to record a failure', async 
   assert.equal(logs[0]?.level, 'error');
   assert.equal(logs[0]?.step, 'acquire_lock');
 });
+
+void test('defers a user when the run leaves Reddit too little time', async (t) => {
+  const { strings, hSet, zAdd, logs } = setup(t);
+  t.mock.method(
+    reddit,
+    'getPostsByUser',
+    () =>
+      ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => new Promise(() => undefined),
+        }),
+      }) as never
+  );
+
+  // Leaves about 50 ms of the 20-second budget for Reddit.
+  const summary = await pollDueWatches('test', Date.now() - 9_450);
+
+  assert.equal(summary.deferred, 1);
+  assert.equal(summary.failed, 0);
+  assert.equal(summary.budgetExhausted, true);
+  assert.equal(hSet.mock.callCount(), 0);
+  assert.equal(zAdd.mock.callCount(), 0);
+  assert.equal(strings.has(LOCK_KEY), false);
+  assert.deepEqual(
+    logs.map(({ event }) => event),
+    ['user_poll_deferred']
+  );
+});
+
+void test('reports a Reddit error even when little time is left', async (t) => {
+  const { hashes } = setup(t);
+  t.mock.method(
+    reddit,
+    'getPostsByUser',
+    () =>
+      ({
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            throw new Error('unavailable');
+          },
+        }),
+      }) as never
+  );
+
+  const summary = await pollDueWatches('test', Date.now() - 8_000);
+
+  assert.equal(summary.failed, 1);
+  assert.match(
+    hashes.get(STATE_KEY)?.lastError ?? '',
+    /history is temporarily unavailable/
+  );
+});

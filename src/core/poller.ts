@@ -30,6 +30,8 @@ import { isSubredditMatch } from './validation.ts';
 
 const SCHEDULER_BUDGET_MS = 20_000;
 const PERSISTENCE_RESERVE_MS = 500;
+// Reddit is only blamed for a timeout if it had at least this long to respond.
+const REDDIT_FAIR_TIMEOUT_MS = 5_000;
 
 export type PollUserOutcome = 'completed' | 'deferred' | 'failed' | 'skipped';
 export type PollSummary = {
@@ -160,7 +162,19 @@ async function pollLocked(
       return 'deferred';
     }
     progress.step = 'fetch_history';
+    const fetchBudgetMs = deliveryDeadlineMs - Date.now();
     const history = await fetchRedditHistory(config, state, deliveryDeadlineMs);
+    if (
+      fetchBudgetMs < REDDIT_FAIR_TIMEOUT_MS &&
+      history.failedTypes.length > 0 &&
+      history.timedOutTypes.length === history.failedTypes.length
+    ) {
+      // The run ran out of time. The user stays due and goes first next time.
+      log.info('user_poll_deferred', {
+        durationMs: Date.now() - progress.startedAtMs,
+      });
+      return 'deferred';
+    }
     progress.step = 'process_activity';
     const candidates = history.activities.filter((activity) =>
       isAfterCursor(state, activity)

@@ -38,6 +38,8 @@ export const redditUserProfile = {
 export type HistoryFetchResult = {
   activities: RedditActivity[];
   failedTypes: ActivityType[];
+  // Failed types that reached the deadline instead of being rejected by Reddit.
+  timedOutTypes: ActivityType[];
   saturatedTypes: ActivityType[];
 };
 
@@ -284,6 +286,11 @@ export async function fetchRedditHistory(
   const failedTypes: ActivityType[] = [];
   if (config.postsEnabled && !postsResult.ok) failedTypes.push('post');
   if (config.commentsEnabled && !commentsResult.ok) failedTypes.push('comment');
+  const results = { post: postsResult, comment: commentsResult };
+  const timedOutTypes = failedTypes.filter((type) => {
+    const result = results[type];
+    return !result.ok && result.error instanceof DeadlineError;
+  });
   const saturatedTypes: ActivityType[] = [];
   if (posts.length > REDDIT_HISTORY_LIMIT) saturatedTypes.push('post');
   if (comments.length > REDDIT_HISTORY_LIMIT) saturatedTypes.push('comment');
@@ -300,7 +307,7 @@ export async function fetchRedditHistory(
       left.createdAtMs - right.createdAtMs || left.id.localeCompare(right.id)
   );
 
-  return { activities, failedTypes, saturatedTypes };
+  return { activities, failedTypes, timedOutTypes, saturatedTypes };
 }
 
 export async function establishBaseline(
