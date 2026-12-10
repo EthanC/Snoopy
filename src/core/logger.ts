@@ -1,4 +1,5 @@
 import { deliverLogToDiscord } from './discord.ts';
+import { categorizeError } from './error-category.ts';
 import { RedisCallError } from './redis-call.ts';
 import { getLoggingConfig } from './storage.ts';
 import type { LogLevel } from './types.ts';
@@ -93,6 +94,7 @@ export function errorName(error: unknown): string {
 export function errorFields(error: unknown, step?: string): LogFields {
   return {
     errorType: errorName(error),
+    ...categorizeError(error),
     step: error instanceof RedisCallError ? error.step : step,
   };
 }

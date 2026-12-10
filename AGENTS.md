@@ -38,6 +38,7 @@ Do not run `npm run deploy`, `npm run launch`, or `devvit upload`, `publish`, or
   - `reddit-media.ts`: maps inline image IDs to URLs from post HTML and galleries.
   - `cursor.ts`: timestamp-plus-ID cursors.
   - `discord.ts`: webhook verification, the Components V2 payload, and classification of HTTP results.
+  - `error-category.ts`: maps errors to fixed log labels and numeric codes without exposing messages.
   - `logger.ts`: structured JSON logs, optionally forwarded to Discord.
   - `authorization.ts`: `requireModerator()`.
 

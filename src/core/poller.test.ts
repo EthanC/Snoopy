@@ -160,7 +160,7 @@ void test('does not save state after its lock expires', async (t) => {
 void test('logs the Redis step that failed and releases the lock', async (t) => {
   const { strings, zScore, logs } = setup(t);
   zScore.mock.mockImplementation(async () => {
-    throw new Error('private detail');
+    throw new Error('14 UNAVAILABLE: private detail');
   });
 
   const summary = await pollDueWatches('test');
@@ -170,5 +170,7 @@ void test('logs the Redis step that failed and releases the lock', async (t) => 
   assert.equal(logs.length, 1);
   assert.equal(logs[0]?.event, 'user_poll_failed');
   assert.equal(logs[0]?.step, 'check_seen');
+  assert.equal(logs[0]?.category, 'unavailable');
+  assert.equal(logs[0]?.code, 14);
   assert.doesNotMatch(JSON.stringify(logs), /private detail|example_user/i);
 });
