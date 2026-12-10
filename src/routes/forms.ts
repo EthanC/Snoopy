@@ -21,6 +21,7 @@ import {
 import {
   acquireConfigLock,
   acquirePollLock,
+  assertLockActive,
   getState,
   getWatch,
   releaseConfigLock,
@@ -159,6 +160,7 @@ forms.post('/add-watch', async (c) => {
     const dueAtMs = config.notificationsEnabled
       ? nowMs + config.intervalSeconds * 1_000
       : undefined;
+    assertLockActive(locks.config);
     await saveWatchWithState(config, state, dueAtMs);
     log.info('watch_added', {
       intervalSeconds: config.intervalSeconds,
@@ -238,6 +240,7 @@ forms.post('/edit-watch', async (c) => {
       ? nowMs + next.intervalSeconds * 1_000
       : undefined;
 
+    assertLockActive(locks.config);
     await saveWatchWithState(next, nextState, dueAtMs);
     log.info('watch_updated', {
       intervalSeconds: next.intervalSeconds,
@@ -272,6 +275,7 @@ forms.post('/remove-watch', async (c) => {
         'This watch changed after the form opened. Open it again.'
       );
     }
+    assertLockActive(locks.config);
     await removeWatch(revision.username);
     log.info('watch_removed');
     return c.json<UiResponse>(success(`Removed u/${config.displayUsername}.`));

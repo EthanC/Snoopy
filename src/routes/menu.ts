@@ -22,6 +22,7 @@ import {
 } from '../core/reddit-history.ts';
 import {
   acquirePollLock,
+  assertLockActive,
   getLoggingConfig,
   getState,
   getWatch,
@@ -251,6 +252,7 @@ menu.post('/send-notification', async (c) => {
       await markActivitySeen(username, activity.id, nowMs);
       state.lastSuccessAtMs = nowMs;
       state.lastError = undefined;
+      assertLockActive(lockToken);
       await saveState(username, state);
       log.info('manual_notification_sent', { activityType: activity.type });
       return c.json<UiResponse>(
@@ -262,6 +264,7 @@ menu.post('/send-notification', async (c) => {
     if (result.kind === 'discard') {
       await markActivitySeen(username, activity.id, Date.now());
     }
+    assertLockActive(lockToken);
     await saveState(username, state);
     log.warn('manual_notification_failed', {
       activityType: activity.type,

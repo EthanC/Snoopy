@@ -1,4 +1,4 @@
-import type { ActivityType, RedditActivity, WatchState } from './types';
+import type { ActivityType, RedditActivity, WatchState } from './types.ts';
 
 export function baselineBoundary<T extends { id: string; createdAt: Date }>(
   items: readonly T[],

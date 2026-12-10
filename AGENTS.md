@@ -89,7 +89,7 @@ There are no migrations, and installations keep their existing hashes across upg
 
 ## Concurrency
 
-- Locks use `SET NX` with a 120-second expiry and no renewal. Release compares the stored token before deleting.
+- Locks use `SET NX` with a 45-second expiry and no renewal. That outlasts Devvit's 30-second request limit but expires before the next one-minute run. Release compares the stored token before deleting. Call `assertLockActive` before writing watch configuration, state, or due times, so a request that Devvit paused and resumed cannot overwrite newer data.
 - Configuration changes in `routes/forms.ts` take the configuration lock first, then the user's poll lock (`acquireMutationLocks`), and release them in reverse order. Keep that order. Polling and manual sends take only the user's lock.
 - Edit and remove forms send a revision (`username|createdAtMs|updatedAtMs`) as the select value. A submission is rejected when `isCurrentRevision` fails, so every write to a watch must update `updatedAtMs`.
 - `saveWatchWithState` and `removeWatch` run as `WATCH`/`MULTI` transactions. An `exec` result of `null` means another write changed the watch first.
@@ -138,7 +138,7 @@ Messages to the logging webhook are plain `content`, limited to 2,000 characters
 - Tests sit next to their source as `*.test.ts` files and use `node:test` (`void test(...)`) with `node:assert/strict`.
 - Devvit APIs are mocked in-process. Mock methods on the `reddit` and `redis` objects from `@devvit/web/server` with `t.mock.method`. For Discord, mock `globalThis.fetch` the same way or pass a `fetchImpl`.
 - Route tests call `menu.request(...)` or `forms.request(...)` inside `runWithContext(...)`, passing a request context. See `src/routes/forms.test.ts`.
-- `poller.ts`, `storage.ts`, and `scheduler.ts` have no tests yet. `poller.ts` and `scheduler.ts` use extensionless imports, so add `.ts` extensions before loading either one from a test.
+- `scheduler.ts` has no tests yet. It uses extensionless imports, so add `.ts` extensions before loading it from a test.
 - Add or extend tests with each behavior change. `npm run check` must pass.
 
 ## Commits And CI

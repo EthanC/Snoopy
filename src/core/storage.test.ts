@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { redis } from '@devvit/web/server';
+import {
+  LOCK_TTL_MS,
+  LockExpiredError,
+  acquirePollLock,
+  assertLockActive,
+} from './storage.ts';
+
+void test('expires locks after the request limit and before the next poll', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  let expiresAtMs = 0;
+  t.mock.method(
+    redis,
+    'set',
+    async (_key: string, _value: string, options?: { expiration?: Date }) => {
+      expiresAtMs = options?.expiration?.getTime() ?? 0;
+      return 'OK';
+    }
+  );
+
+  assert.ok(await acquirePollLock('example_user'));
+  assert.equal(expiresAtMs - Date.now(), LOCK_TTL_MS);
+  assert.ok(LOCK_TTL_MS > 30_000 && LOCK_TTL_MS < 60_000);
+});
+
+void test('rejects writes once a lock may have expired', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  t.mock.method(redis, 'set', async () => 'OK');
+  const token = await acquirePollLock('example_user');
+  assert.ok(token);
+
+  t.mock.timers.tick(30_000);
+  assert.doesNotThrow(() => assertLockActive(token));
+  t.mock.timers.tick(LOCK_TTL_MS - 30_000);
+  assert.throws(() => assertLockActive(token), LockExpiredError);
+});

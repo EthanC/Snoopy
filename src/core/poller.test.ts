@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import test, { type TestContext } from 'node:test';
+import { reddit, redis } from '@devvit/web/server';
+import { pollDueWatches } from './poller.ts';
+import { redditUserProfile } from './reddit-history.ts';
+import { LOCK_TTL_MS } from './storage.ts';
+
+const USERNAME = 'example_user';
+const LOCK_KEY = `snoopy:lock:${USERNAME}`;
+const STATE_KEY = `snoopy:state:${USERNAME}`;
+const CREATED_AT_MS = 1_700_000_000_000;
+const webhook = `https://discord.com/api/webhooks/12345678901234567/${'a'.repeat(64)}`;
+
+function setup(t: TestContext) {
+  const strings = new Map<string, string>();
+  const hashes = new Map<string, Record<string, string>>([
+    [
+      `snoopy:watch:${USERNAME}`,
+      {
+        username: USERNAME,
+        webhookUrl: webhook,
+        notificationsEnabled: '1',
+        postsEnabled: '1',
+        commentsEnabled: '0',
+        intervalSeconds: '60',
+        createdAtMs: '100',
+        updatedAtMs: '100',
+      },
+    ],
+    [
+      STATE_KEY,
+      {
+        postCursorMs: String(CREATED_AT_MS - 1_000),
+        commentCursorMs: String(CREATED_AT_MS - 1_000),
+      },
+    ],
+  ]);
+  const seen = new Set<string>();
+
+  t.mock.method(
+    redis,
+    'set',
+    async (key: string, value: string, options?: { nx?: boolean }) => {
+      if (options?.nx && strings.has(key)) return '';
+      strings.set(key, value);
+      return 'OK';
+    }
+  );
+  t.mock.method(redis, 'get', async (key: string) => strings.get(key));
+  t.mock.method(redis, 'del', async (...keys: string[]) => {
+    for (const key of keys) strings.delete(key);
+  });
+  t.mock.method(redis, 'hGetAll', async (key: string) => ({
+    ...hashes.get(key),
+  }));
+  const hSet = t.mock.method(
+    redis,
+    'hSet',
+    async (key: string, fields: Record<string, string>) => {
+      hashes.set(key, { ...hashes.get(key), ...fields });
+      return 0;
+    }
+  );
+  t.mock.method(redis, 'zRange', async () => [{ member: USERNAME, score: 0 }]);
+  const zAdd = t.mock.method(
+    redis,
+    'zAdd',
+    async (key: string, ...members: { member: string }[]) => {
+      if (key.startsWith('snoopy:seen:')) {
+        for (const { member } of members) seen.add(member);
+      }
+      return members.length;
+    }
+  );
+  const zScore = t.mock.method(
+    redis,
+    'zScore',
+    async (_key: string, member: string) => (seen.has(member) ? 1 : undefined)
+  );
+  t.mock.method(redis, 'zRemRangeByScore', async () => 0);
+  t.mock.method(redis, 'zCard', async () => seen.size);
+
+  t.mock.method(reddit, 'getUserByUsername', async () => undefined);
+  t.mock.method(redditUserProfile, 'getAvatarUrl', async () => undefined);
+  t.mock.method(
+    reddit,
+    'getPostsByUser',
+    () =>
+      (async function* () {
+        yield {
+          id: 't3_new',
+          authorName: 'Example_User',
+          createdAt: new Date(CREATED_AT_MS),
+          subredditName: 'news',
+          title: 'Title',
+          permalink: '/r/news/comments/new/title/',
+          url: 'https://reddit.com/r/news/comments/new/title/',
+          removed: false,
+          spam: false,
+        };
+      })() as never
+  );
+  const fetch = t.mock.method(
+    globalThis,
+    'fetch',
+    async (_input: URL | RequestInfo, _init?: RequestInit) =>
+      new Response('{}', { status: 200 })
+  );
+  const logs: Record<string, unknown>[] = [];
+  for (const method of ['info', 'warn', 'error'] as const) {
+    t.mock.method(console, method, (entry: string) => {
+      logs.push(JSON.parse(entry) as Record<string, unknown>);
+    });
+  }
+
+  return { strings, hashes, seen, hSet, zAdd, zScore, fetch, logs };
+}
+
+void test('delivers new activity, saves state, and releases the lock', async (t) => {
+  const { strings, hashes, seen, fetch } = setup(t);
+
+  const summary = await pollDueWatches('test');
+
+  assert.equal(summary.completed, 1);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.ok(seen.has('t3_new'));
+  assert.equal(hashes.get(STATE_KEY)?.postCursorMs, String(CREATED_AT_MS));
+  assert.equal(strings.has(LOCK_KEY), false);
+});
+
+void test('does not save state after its lock expires', async (t) => {
+  const { hSet, zAdd, fetch, logs } = setup(t);
+  const startedAtMs = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: startedAtMs });
+  fetch.mock.mockImplementation(async () => {
+    t.mock.timers.tick(LOCK_TTL_MS);
+    return new Response('{}', { status: 200 });
+  });
+
+  const summary = await pollDueWatches('test', startedAtMs);
+
+  assert.equal(summary.failed, 1);
+  assert.equal(hSet.mock.callCount(), 0);
+  assert.equal(
+    zAdd.mock.calls.some((call) => call.arguments[0] === 'snoopy:due'),
+    false
+  );
+  assert.deepEqual(
+    logs.map(({ event, errorType }) => ({ event, errorType })),
+    [
+      {
+        event: 'user_poll_infrastructure_failed',
+        errorType: 'LockExpiredError',
+      },
+    ]
+  );
+});

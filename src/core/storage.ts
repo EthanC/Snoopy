@@ -1,5 +1,5 @@
 import { redis } from '@devvit/web/server';
-import { callRedis } from './redis-call.ts';
+import { REDIS_TIMEOUT_MS, callRedis } from './redis-call.ts';
 import {
   LOG_LEVELS,
   SEEN_MAX_PER_USER,
@@ -17,6 +17,21 @@ const seenKey = (username: string) => `snoopy:seen:${username}`;
 const lockKey = (username: string) => `snoopy:lock:${username}`;
 const CONFIG_LOCK_KEY = 'snoopy:lock:configuration';
 const LOGGING_CONFIG_KEY = 'snoopy:logging';
+
+// Longer than Devvit's 30-second request limit, so a live request keeps its lock,
+// but shorter than the one-minute poll interval, so an abandoned lock expires
+// before the next run.
+export const LOCK_TTL_MS = 45_000;
+// Redis expirations round down to whole seconds, and a write that starts now can
+// take until the Redis timeout to land.
+const LOCK_WRITE_WINDOW_MS = LOCK_TTL_MS - 1_000 - REDIS_TIMEOUT_MS;
+
+export class LockExpiredError extends Error {
+  constructor() {
+    super('This request took too long. Try again.');
+    this.name = 'LockExpiredError';
+  }
+}
 
 const bool = (value: boolean) => (value ? '1' : '0');
 const parseBool = (value: string | undefined) => value === '1';
@@ -236,10 +251,19 @@ async function acquireLock(key: string): Promise<string | undefined> {
   const result = await callRedis(() =>
     redis.set(key, token, {
       nx: true,
-      expiration: new Date(nowMs + 120_000),
+      expiration: new Date(nowMs + LOCK_TTL_MS),
     })
   );
   return result === 'OK' ? token : undefined;
+}
+
+// Devvit can pause a request and resume it later. Call this before writing state
+// that a newer lock holder may have replaced.
+export function assertLockActive(token: string): void {
+  const acquiredAtMs = Number(token.slice(0, token.indexOf(':')));
+  if (!(Date.now() < acquiredAtMs + LOCK_WRITE_WINDOW_MS)) {
+    throw new LockExpiredError();
+  }
 }
 
 export async function releasePollLock(

@@ -1,9 +1,11 @@
-import { deliverToDiscord, DISCORD_TIMEOUT_MS } from './discord';
-import { isAfterCursor, updateCursor } from './cursor';
-import { errorName, log } from './logger';
-import { fetchRedditHistory, resolveCommentParent } from './reddit-history';
+import { deliverToDiscord, DISCORD_TIMEOUT_MS } from './discord.ts';
+import { isAfterCursor, updateCursor } from './cursor.ts';
+import { errorName, log } from './logger.ts';
+import { fetchRedditHistory, resolveCommentParent } from './reddit-history.ts';
 import {
+  LockExpiredError,
   acquirePollLock,
+  assertLockActive,
   cleanupSeen,
   getDueUsernames,
   getState,
@@ -14,15 +16,15 @@ import {
   saveState,
   scheduleWatch,
   unscheduleWatch,
-} from './storage';
+} from './storage.ts';
 import {
   MIN_INTERVAL_SECONDS,
   POLL_ACTIVITY_BATCH_SIZE,
   type RedditActivity,
   type WatchConfig,
   type WatchState,
-} from './types';
-import { isSubredditMatch } from './validation';
+} from './types.ts';
+import { isSubredditMatch } from './validation.ts';
 
 const SCHEDULER_BUDGET_MS = 20_000;
 const PERSISTENCE_RESERVE_MS = 500;
@@ -50,11 +52,13 @@ async function persistPollResult(
   username: string,
   config: WatchConfig,
   state: WatchState,
+  lockToken: string,
   options: {
     backlog: boolean;
     retryAfterSeconds?: number | undefined;
   }
 ): Promise<void> {
+  assertLockActive(lockToken);
   await saveState(username, state);
   const currentTime = Date.now();
   const delaySeconds =
@@ -63,6 +67,7 @@ async function persistPollResult(
       : options.backlog
         ? MIN_INTERVAL_SECONDS
         : config.intervalSeconds;
+  assertLockActive(lockToken);
   await scheduleWatch(username, currentTime + delaySeconds * 1_000);
   await cleanupSeen(username, currentTime);
 }
@@ -70,17 +75,20 @@ async function persistPollResult(
 async function pollLocked(
   username: string,
   deadlineMs: number,
-  sourceSubredditName: string
+  sourceSubredditName: string,
+  lockToken: string
 ): Promise<PollUserOutcome> {
   const config = await getWatch(username);
   if (!config) {
     await cleanupSeen(username, Date.now());
+    assertLockActive(lockToken);
     await unscheduleWatch(username);
     return 'skipped';
   }
 
   if (!config.notificationsEnabled) {
     await cleanupSeen(username, Date.now());
+    assertLockActive(lockToken);
     await unscheduleWatch(username);
     return 'skipped';
   }
@@ -98,7 +106,9 @@ async function pollLocked(
   state.lastPollAtMs = Date.now();
 
   if (state.webhookBlocked) {
-    await persistPollResult(username, config, state, { backlog: false });
+    await persistPollResult(username, config, state, lockToken, {
+      backlog: false,
+    });
     return 'skipped';
   }
 
@@ -206,7 +216,7 @@ async function pollLocked(
       state.lastError = undefined;
     }
 
-    await persistPollResult(username, config, state, {
+    await persistPollResult(username, config, state, lockToken, {
       backlog,
       retryAfterSeconds,
     });
@@ -226,9 +236,12 @@ async function pollLocked(
       ? 'failed'
       : 'completed';
   } catch (error) {
+    if (error instanceof LockExpiredError) throw error;
     state.lastError = 'Polling failed. Snoopy will retry automatically.';
     log.error('user_poll_failed', { errorType: errorName(error) });
-    await persistPollResult(username, config, state, { backlog: true });
+    await persistPollResult(username, config, state, lockToken, {
+      backlog: true,
+    });
     return 'failed';
   }
 }
@@ -245,7 +258,12 @@ export async function pollUser(
   }
 
   try {
-    return await pollLocked(username, deadlineMs, sourceSubredditName);
+    return await pollLocked(
+      username,
+      deadlineMs,
+      sourceSubredditName,
+      lockToken
+    );
   } finally {
     await releasePollLock(username, lockToken);
   }
