@@ -174,3 +174,19 @@ void test('logs the Redis step that failed and releases the lock', async (t) => 
   assert.equal(logs[0]?.code, 14);
   assert.doesNotMatch(JSON.stringify(logs), /private detail|example_user/i);
 });
+
+void test('logs how long a failed poll ran and what it delivered', async (t) => {
+  const { zAdd, logs } = setup(t);
+  zAdd.mock.mockImplementation(async (key: string) => {
+    if (key.startsWith('snoopy:seen:')) throw new Error('unavailable');
+    return 0;
+  });
+
+  await pollDueWatches('test');
+
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0]?.event, 'user_poll_failed');
+  assert.equal(logs[0]?.step, 'mark_seen');
+  assert.equal(logs[0]?.delivered, 1);
+  assert.equal(typeof logs[0]?.durationMs, 'number');
+});

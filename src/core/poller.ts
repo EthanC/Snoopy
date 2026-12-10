@@ -41,7 +41,19 @@ export type PollSummary = {
 
 type PollProgress = {
   step: 'load_watch' | 'fetch_history' | 'process_activity' | 'save_results';
+  startedAtMs: number;
+  // Counted as soon as Discord accepts a message, before it is marked seen, so a
+  // failure with deliveries may be followed by a duplicate.
+  delivered: number;
 };
+
+function failureFields(error: unknown, progress: PollProgress) {
+  return {
+    ...errorFields(error, progress.step),
+    delivered: progress.delivered,
+    durationMs: Date.now() - progress.startedAtMs,
+  };
+}
 
 export function activityMatches(
   config: WatchConfig,
@@ -122,7 +134,6 @@ async function pollLocked(
   let deliveryFailed = false;
   let activityRejected = false;
   let backlog: boolean;
-  let delivered = 0;
   let ignored = 0;
 
   try {
@@ -210,9 +221,9 @@ async function pollLocked(
         break;
       }
 
+      progress.delivered += 1;
       await markActivitySeen(username, activity.id, Date.now());
       updateCursor(state, activity);
-      delivered += 1;
     }
 
     if (history.saturatedTypes.length > 0) {
@@ -230,13 +241,14 @@ async function pollLocked(
       retryAfterSeconds,
     });
     log.info('user_poll_complete', {
-      delivered,
+      delivered: progress.delivered,
       ignored,
       candidates: candidates.length,
       partial: history.failedTypes.length > 0,
       saturated: history.saturatedTypes.length > 0,
       backlog,
       webhookBlocked: state.webhookBlocked,
+      durationMs: Date.now() - progress.startedAtMs,
     });
     return deliveryFailed ||
       activityRejected ||
@@ -247,7 +259,7 @@ async function pollLocked(
   } catch (error) {
     if (error instanceof LockExpiredError) throw error;
     state.lastError = 'Polling failed. Snoopy will retry automatically.';
-    log.error('user_poll_failed', errorFields(error, progress.step));
+    log.error('user_poll_failed', failureFields(error, progress));
     progress.step = 'save_results';
     await persistPollResult(username, config, state, lockToken, {
       backlog: true,
@@ -309,7 +321,11 @@ export async function pollDueWatches(
       summary.budgetExhausted = true;
       break;
     }
-    const progress: PollProgress = { step: 'load_watch' };
+    const progress: PollProgress = {
+      step: 'load_watch',
+      startedAtMs: Date.now(),
+      delivered: 0,
+    };
     try {
       const outcome = await pollUser(
         username,
@@ -324,9 +340,10 @@ export async function pollDueWatches(
       summary[outcome] += 1;
     } catch (error) {
       summary.failed += 1;
-      log.error('user_poll_infrastructure_failed', {
-        ...errorFields(error, progress.step),
-      });
+      log.error(
+        'user_poll_infrastructure_failed',
+        failureFields(error, progress)
+      );
     }
   }
   summary.deferred =
