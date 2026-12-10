@@ -393,3 +393,52 @@ void test('stops calling Redis late in a run but still unlocks and logs', async 
   assert.equal(logs[0]?.delivered, 1);
   assert.equal(fetch.mock.callCount(), 2);
 });
+
+void test('sends to a shared webhook one message at a time', async (t) => {
+  const { hashes, seen, fetch } = setup(t);
+  const usernames = Array.from({ length: 4 }, (_, index) => `user_${index}`);
+  for (const username of usernames) {
+    hashes.set(`snoopy:watch:${username}`, {
+      ...hashes.get(`snoopy:watch:${USERNAME}`),
+      username,
+    });
+    hashes.set(`snoopy:state:${username}`, { ...hashes.get(STATE_KEY) });
+  }
+  t.mock.method(redis, 'zRange', async () =>
+    usernames.map((member) => ({ member, score: 0 }))
+  );
+  t.mock.method(
+    reddit,
+    'getPostsByUser',
+    ({ username }: { username: string }) =>
+      (async function* () {
+        yield {
+          id: `t3_${username}`,
+          authorName: username,
+          createdAt: new Date(CREATED_AT_MS),
+          subredditName: 'news',
+          title: 'Title',
+          permalink: '/r/news/comments/new/title/',
+          url: 'https://reddit.com/r/news/comments/new/title/',
+          removed: false,
+          spam: false,
+        };
+      })() as never
+  );
+  let active = 0;
+  let maxActive = 0;
+  fetch.mock.mockImplementation(async () => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active -= 1;
+    return new Response('{}', { status: 200 });
+  });
+
+  const summary = await pollDueWatches('test');
+
+  assert.equal(summary.completed, 4);
+  assert.equal(fetch.mock.callCount(), 4);
+  assert.equal(seen.size, 4);
+  assert.equal(maxActive, 1);
+});

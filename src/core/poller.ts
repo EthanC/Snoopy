@@ -83,6 +83,26 @@ async function logPollFailure(
   log[level](event, { ...fields, repeated: progress.repeatedFailure });
 }
 
+// Users polled at the same time may share a webhook. Sending their messages one
+// at a time keeps them in order and within Discord's per-webhook rate limit.
+const webhookQueues = new Map<string, Promise<unknown>>();
+
+async function inWebhookOrder<T>(
+  webhookUrl: string,
+  send: () => Promise<T>
+): Promise<T> {
+  const previous = webhookQueues.get(webhookUrl) ?? Promise.resolve();
+  const result = previous.then(send);
+  const settled = result.catch(() => undefined);
+  webhookQueues.set(webhookUrl, settled);
+  void settled.then(() => {
+    if (webhookQueues.get(webhookUrl) === settled) {
+      webhookQueues.delete(webhookUrl);
+    }
+  });
+  return result;
+}
+
 export function activityMatches(
   config: WatchConfig,
   activity: RedditActivity
@@ -232,18 +252,20 @@ async function pollLocked(
         activity,
         deliveryDeadlineMs
       );
-      if (
-        Date.now() + DISCORD_TIMEOUT_MS + PERSISTENCE_RESERVE_MS >
-        deadlineMs
-      ) {
+      // The time check runs after any wait for the webhook's earlier messages.
+      const result = await inWebhookOrder(config.webhookUrl, async () =>
+        Date.now() + DISCORD_TIMEOUT_MS + PERSISTENCE_RESERVE_MS > deadlineMs
+          ? undefined
+          : deliverToDiscord(
+              config.webhookUrl,
+              notification,
+              sourceSubredditName
+            )
+      );
+      if (!result) {
         backlog = true;
         break;
       }
-      const result = await deliverToDiscord(
-        config.webhookUrl,
-        notification,
-        sourceSubredditName
-      );
       if (!result.ok) {
         if (result.kind === 'discard') {
           activityRejected = true;
