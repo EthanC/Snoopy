@@ -190,3 +190,18 @@ void test('logs how long a failed poll ran and what it delivered', async (t) => 
   assert.equal(logs[0]?.delivered, 1);
   assert.equal(typeof logs[0]?.durationMs, 'number');
 });
+
+void test('logs the age of the lock that blocked a poll', async (t) => {
+  const { strings, fetch, logs } = setup(t);
+  const nowMs = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: nowMs });
+  strings.set(LOCK_KEY, `${nowMs - 12_000}:other-request`);
+
+  const summary = await pollDueWatches('test', nowMs);
+
+  assert.equal(summary.skipped, 1);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(logs[0]?.event, 'user_poll_skipped_locked');
+  assert.equal(logs[0]?.lockAgeMs, 12_000);
+  assert.equal(strings.get(LOCK_KEY), `${nowMs - 12_000}:other-request`);
+});

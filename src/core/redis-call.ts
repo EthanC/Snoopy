@@ -5,6 +5,7 @@ export type RedisStep =
   | 'acquire_lock'
   | 'check_seen'
   | 'cleanup_seen'
+  | 'get_lock_age'
   | 'get_logging_config'
   | 'get_state'
   | 'get_watch'

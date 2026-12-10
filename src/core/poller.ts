@@ -8,6 +8,7 @@ import {
   assertLockActive,
   cleanupSeen,
   getDueUsernames,
+  getPollLockAgeMs,
   getState,
   getWatch,
   isActivitySeen,
@@ -276,7 +277,9 @@ async function pollUser(
 ): Promise<PollUserOutcome> {
   const lockToken = await acquirePollLock(username);
   if (!lockToken) {
-    log.warn('user_poll_skipped_locked');
+    log.warn('user_poll_skipped_locked', {
+      lockAgeMs: await getPollLockAgeMs(username).catch(() => undefined),
+    });
     return 'skipped';
   }
 

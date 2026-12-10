@@ -267,11 +267,26 @@ async function acquireLock(key: string): Promise<string | undefined> {
   });
 }
 
+function lockAcquiredAtMs(token: string): number {
+  return Number(token.slice(0, token.indexOf(':')));
+}
+
+// Returns undefined when the lock has already been released or has expired.
+export async function getPollLockAgeMs(
+  username: string
+): Promise<number | undefined> {
+  const token = await callRedis('get_lock_age', () =>
+    redis.get(lockKey(username))
+  );
+  if (!token) return undefined;
+  const ageMs = Date.now() - lockAcquiredAtMs(token);
+  return Number.isFinite(ageMs) ? ageMs : undefined;
+}
+
 // Devvit can pause a request and resume it later. Call this before writing state
 // that a newer lock holder may have replaced.
 export function assertLockActive(token: string): void {
-  const acquiredAtMs = Number(token.slice(0, token.indexOf(':')));
-  if (!(Date.now() < acquiredAtMs + LOCK_WRITE_WINDOW_MS)) {
+  if (!(Date.now() < lockAcquiredAtMs(token) + LOCK_WRITE_WINDOW_MS)) {
     throw new LockExpiredError();
   }
 }
