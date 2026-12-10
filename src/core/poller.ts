@@ -29,6 +29,7 @@ import {
 import { isSubredditMatch } from './validation.ts';
 
 const SCHEDULER_BUDGET_MS = 20_000;
+const POLL_CONCURRENCY = 4;
 const PERSISTENCE_RESERVE_MS = 500;
 // Reddit is only blamed for a timeout if it had at least this long to respond.
 const REDDIT_FAIR_TIMEOUT_MS = 5_000;
@@ -355,39 +356,44 @@ export async function pollDueWatches(
   const workDeadlineMs =
     deadlineMs - DISCORD_TIMEOUT_MS - PERSISTENCE_RESERVE_MS;
 
-  for (const username of usernames) {
-    if (Date.now() >= workDeadlineMs) {
-      summary.budgetExhausted = true;
-      break;
-    }
-    const progress: PollProgress = {
-      step: 'load_watch',
-      startedAtMs: Date.now(),
-      delivered: 0,
-    };
-    try {
-      const outcome = await pollUser(
-        username,
-        deadlineMs,
-        sourceSubredditName,
-        progress
-      );
-      if (outcome === 'deferred') {
+  // Users are started in due order, so anyone left over goes first next time.
+  const pending = usernames.values();
+  const pollNext = async (): Promise<void> => {
+    for (const username of pending) {
+      if (summary.budgetExhausted || Date.now() >= workDeadlineMs) {
         summary.budgetExhausted = true;
-        break;
+        return;
       }
-      summary[outcome] += 1;
-    } catch (error) {
-      summary.failed += 1;
-      await logPollFailure(
-        'user_poll_infrastructure_failed',
-        error,
-        username,
-        deadlineMs,
-        progress
-      );
+      const progress: PollProgress = {
+        step: 'load_watch',
+        startedAtMs: Date.now(),
+        delivered: 0,
+      };
+      try {
+        const outcome = await pollUser(
+          username,
+          deadlineMs,
+          sourceSubredditName,
+          progress
+        );
+        if (outcome === 'deferred') {
+          summary.budgetExhausted = true;
+          return;
+        }
+        summary[outcome] += 1;
+      } catch (error) {
+        summary.failed += 1;
+        await logPollFailure(
+          'user_poll_infrastructure_failed',
+          error,
+          username,
+          deadlineMs,
+          progress
+        );
+      }
     }
-  }
+  };
+  await Promise.all(Array.from({ length: POLL_CONCURRENCY }, pollNext));
   summary.deferred =
     summary.selected - summary.completed - summary.failed - summary.skipped;
   return summary;

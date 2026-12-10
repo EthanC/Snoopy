@@ -291,3 +291,48 @@ void test('reports a Reddit error even when little time is left', async (t) => {
     /history is temporarily unavailable/
   );
 });
+
+void test('polls every due user, at most four at a time', async (t) => {
+  const { strings, hashes } = setup(t);
+  const usernames = Array.from({ length: 10 }, (_, index) => `user_${index}`);
+  for (const username of usernames) {
+    hashes.set(`snoopy:watch:${username}`, {
+      ...hashes.get(`snoopy:watch:${USERNAME}`),
+      username,
+    });
+    hashes.set(`snoopy:state:${username}`, { ...hashes.get(STATE_KEY) });
+  }
+  t.mock.method(redis, 'zRange', async () =>
+    usernames.map((member) => ({ member, score: 0 }))
+  );
+  const polled: string[] = [];
+  let active = 0;
+  let maxActive = 0;
+  t.mock.method(reddit, 'getUserByUsername', async (username: string) => {
+    polled.push(username);
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active -= 1;
+    return undefined;
+  });
+
+  const summary = await pollDueWatches('test');
+
+  assert.equal(summary.completed, 10);
+  assert.equal(summary.deferred, 0);
+  assert.equal(summary.budgetExhausted, false);
+  assert.deepEqual(polled.sort(), usernames);
+  assert.equal(maxActive, 4);
+  assert.equal(strings.size, 0);
+});
+
+void test('starts no more users once the work budget is spent', async (t) => {
+  const { fetch } = setup(t);
+
+  const summary = await pollDueWatches('test', Date.now() - 10_000);
+
+  assert.equal(summary.deferred, 1);
+  assert.equal(summary.budgetExhausted, true);
+  assert.equal(fetch.mock.callCount(), 0);
+});
