@@ -71,8 +71,25 @@ export async function writeLogEntry(
   await forwardLogEntry(level, entry, options);
 }
 
+const pendingEntries = new Set<Promise<void>>();
+
 function write(level: LogLevel, event: string, fields: LogFields): void {
-  void writeLogEntry(level, event, fields);
+  const entry = writeLogEntry(level, event, fields).finally(() => {
+    pendingEntries.delete(entry);
+  });
+  pendingEntries.add(entry);
+}
+
+export async function flushLogs(timeoutMs: number): Promise<void> {
+  if (pendingEntries.size === 0 || timeoutMs <= 0) return;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.allSettled(pendingEntries),
+    new Promise<void>((resolve) => {
+      timeout = setTimeout(resolve, timeoutMs);
+    }),
+  ]);
+  clearTimeout(timeout);
 }
 
 export const log = {

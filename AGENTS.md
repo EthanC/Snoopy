@@ -26,6 +26,7 @@ Do not run `npm run deploy`, `npm run launch`, or `devvit upload`, `publish`, or
   - `forms.ts`: form submissions. Every configuration change goes through this file.
   - `scheduler.ts`: cron tasks.
   - `triggers.ts`: install and upgrade events. They only log.
+  - `flush-logs.ts`: middleware that waits up to 5 seconds for `log.*` entries to be sent before responding, because Devvit may stop the server once it responds.
 - `src/core/` contains the domain logic.
   - `types.ts`: domain types and limits.
   - `validation.ts`: input parsing and normalization (`parseWatchInput`, `normalizeWebhookUrl`, `redactWebhookUrl`, `ValidationError`).
